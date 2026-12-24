@@ -1,0 +1,26 @@
+version: 1
+
+strategy: local-first
+inputSource: tracker
+
+refinement:
+  # Local harness review only (draft_gate, then pre_approval_gate). No Copilot rounds.
+  maxCopilotRounds: 0
+
+workflow:
+  requireRetrospective: false
+  requireDraftFirst: true
+  labelAllowlist: ["prio:0", "prio:1", "prio:2", "prio:3", bug, chore, enhancement, documentation, security, database, testing, ops, quality]
+
+tracker:
+  board:
+    number: 9 # https://github.com/users/mfittko/projects/9
+
+queue:
+  # Four development lanes. Two refinement lanes run beside them.
+  maxParallel: 4
+
+# Operator decision, 2026-12-25: lanes may merge a PR into main when CI and both gates pass.
+autonomy:
+  stopAt: []
+  humanMergeOnly: false
