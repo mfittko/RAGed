@@ -55,6 +55,7 @@ All configuration is via environment variables. Document every env var in this f
 | `EMBED_MODEL` | `nomic-embed-text` | Ollama embedding model |
 | `PORT` | `8080` | API listen port |
 | `BODY_LIMIT_BYTES` | `10485760` | Maximum request body size in bytes (default 10MB) |
+| `RATE_LIMIT_MAX` | `100` | Maximum requests per minute for each client address. Must be a positive whole number. The API does not start with an invalid value |
 | `RAGED_API_TOKEN` | _(empty)_ | Bearer token for auth (empty = auth disabled) |
 | `ENRICHMENT_ENABLED` | `false` | Enable enrichment queue processing |
 | `BLOB_STORE_URL` | _(empty)_ | Optional S3 endpoint for raw blob offload |

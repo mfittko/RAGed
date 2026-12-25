@@ -3,6 +3,7 @@ import { validateConfig } from "./index.js";
 
 describe("validateConfig", () => {
   const ORIGINAL_ENV = {
+    RATE_LIMIT_MAX: process.env.RATE_LIMIT_MAX,
     DATABASE_URL: process.env.DATABASE_URL,
     OLLAMA_URL: process.env.OLLAMA_URL,
     ALLOW_DEV_DB: process.env.ALLOW_DEV_DB,
@@ -40,6 +41,31 @@ describe("validateConfig", () => {
 
     const errors = validateConfig();
     expect(errors.some(e => e.includes("DATABASE_URL"))).toBe(false);
+  });
+
+  it.each(["1,000", "1e3", "1e+06", "0", "-5", "1.5", "abc"])("returns error when RATE_LIMIT_MAX is '%s'", (value) => {
+    process.env.RATE_LIMIT_MAX = value;
+
+    expect(validateConfig().some(e => e.includes("RATE_LIMIT_MAX"))).toBe(true);
+  });
+
+  it.each([undefined, "", "1000"])("accepts RATE_LIMIT_MAX when it is '%s'", (value) => {
+    if (value === undefined) {
+      delete process.env.RATE_LIMIT_MAX;
+    } else {
+      process.env.RATE_LIMIT_MAX = value;
+    }
+
+    expect(validateConfig().some(e => e.includes("RATE_LIMIT_MAX"))).toBe(false);
+  });
+
+  it("shows the received RATE_LIMIT_MAX value and how to correct it", () => {
+    process.env.RATE_LIMIT_MAX = "1e+06";
+
+    const error = validateConfig().find(e => e.includes("RATE_LIMIT_MAX"));
+    expect(error).toContain("1e+06");
+    expect(error).toContain("positive whole number");
+    expect(error).toContain("unset");
   });
 
   it("returns error when OLLAMA_URL is missing", () => {
