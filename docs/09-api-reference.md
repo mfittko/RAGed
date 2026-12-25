@@ -14,7 +14,7 @@ Authorization: Bearer <token>
 
 ## Rate limiting
 
-The API accepts `RATE_LIMIT_MAX` requests per minute from each client address. The default is 100. The API refuses further requests with status `429` until the minute ends.
+The API accepts `RATE_LIMIT_MAX` requests per minute from each client address. The default is 100. The API refuses further requests with status `429` until the minute ends. Each API replica keeps its own count.
 
 These routes are exempt:
 
