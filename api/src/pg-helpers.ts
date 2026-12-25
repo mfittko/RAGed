@@ -337,7 +337,7 @@ export function formatVector(vector: number[]): string {
 export function deriveIdentityKey(source: string): string {
   try {
     const url = new URL(source);
-    // A new access token must not duplicate a repository, and the key must hold no secret.
+    // A new access token must not duplicate a repository, and the key must hold no user name or password.
     url.username = "";
     url.password = "";
     return url.href;
