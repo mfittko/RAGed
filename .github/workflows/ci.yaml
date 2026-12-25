@@ -217,6 +217,29 @@ jobs:
           version: v3.15.4
       - run: helm lint ./chart
 
+  secret-scan:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Scan the pull request commits for secrets
+        shell: bash
+        run: |
+          # gitleaks reads these files from the scanned path, and a pull request must not configure its own scan.
+          rm -f .gitleaks.toml .gitleaksignore
+          # Without --text, git omits the added lines of a file that has a NUL byte or a -diff attribute.
+          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1 \
+            git --no-color --redact=100 --verbose --log-opts="--text HEAD^1..HEAD^2" /repo 2>&1 | tee "$RUNNER_TEMP/gitleaks.log"
+          # gitleaks exits 0 when its internal git log fails, so an ERR line must fail the step.
+          if grep -qE '^[^ ]+ ERR ' "$RUNNER_TEMP/gitleaks.log"; then
+            echo "gitleaks could not read the commit range" >&2
+            exit 1
+          fi
+
   skill-tests:
     runs-on: ubuntu-latest
     permissions:
