@@ -10,14 +10,13 @@ refinement:
 workflow:
   requireRetrospective: false
   requireDraftFirst: true
-  labelAllowlist: ["prio:0", "prio:1", "prio:2", "prio:3", bug, chore, enhancement, documentation, security, database, testing, ops, quality]
 
 tracker:
   board:
     number: 9 # https://github.com/users/mfittko/projects/9
 
 queue:
-  # Four development lanes. Two refinement lanes run beside them.
+  # Four development lanes.
   maxParallel: 4
 
 # Operator decision, 2026-12-25: lanes may merge a PR into main when CI and both gates pass.
