@@ -65,6 +65,17 @@ Ingest items by text or URL fetch.
 - Each item must provide `text` or `url`
 - If `text` is used without `url`, `source` is required
 - URL fetch mode supports partial success and returns `errors[]` per failed URL
+- `id` is unique within a collection. The same `id` can be used in several collections
+
+**Document identity:**
+
+The API stores one document per identity key and collection. It derives the key as follows:
+
+- The key comes from `source`. If the item has no `source`, the key comes from the requested `url`. A redirect does not change the key.
+- If the value is a URL, the key is the full normalized URL, including query and fragment. The case of an HTTP or HTTPS host, a default port, the user name and the password do not change the key.
+- Any other value, for example an absolute path that starts with `/`, is its own key.
+
+Every query parameter is part of the identity, including tracking parameters. Two URLs that differ only in `utm_source` become two documents. To get one document, remove the parameter from the URL or send a fixed `source`.
 
 **Response (example):**
 ```json

@@ -10,8 +10,8 @@ CREATE TABLE documents (
     id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     -- Legacy identifier kept for compatibility with /enrichment/:baseId lookups.
     -- Nullable: this column is optional (explicit NULL), so new documents do not need a base_id.
-    base_id       TEXT UNIQUE NULL,
-    -- Natural identity key for idempotent re-ingest (derived from canonical source path/URL)
+    base_id       TEXT NULL,
+    -- Natural identity key for idempotent re-ingest (derived from the sent source or the requested URL)
     identity_key  TEXT NOT NULL,
     source        TEXT NOT NULL,
     -- Canonical source URL; ingest maps item.url -> documents.item_url
@@ -33,7 +33,8 @@ CREATE TABLE documents (
     updated_at    TIMESTAMPTZ DEFAULT now(),
     ingested_at   TIMESTAMPTZ DEFAULT now(),
     last_seen     TIMESTAMPTZ DEFAULT now(),
-    UNIQUE(collection, identity_key)
+    UNIQUE(collection, identity_key),
+    UNIQUE(collection, base_id)
 );
 
 CREATE INDEX idx_documents_source ON documents (source);

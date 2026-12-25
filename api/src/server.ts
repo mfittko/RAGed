@@ -206,7 +206,7 @@ export function buildApp() {
 
     const mimeType = doc.mime_type || "application/octet-stream";
     const fileName = deriveFileName(doc.source, mimeType);
-    const safeSource = doc.source.replace(/[\x00-\x1f\x7f]/g, "_");
+    const safeSource = doc.source.replace(/[^\x20-\x7e\x80-\xff]/g, "_");
 
     return reply
       .header("Content-Type", mimeType)
@@ -253,7 +253,7 @@ export function buildApp() {
       .map((r) => r.text)
       .filter((t) => t && t.trim().length > 0)
       .join("\n\n");
-    const safeSource = source.replace(/[\x00-\x1f\x7f]/g, "_");
+    const safeSource = source.replace(/[^\x20-\x7e\x80-\xff]/g, "_");
 
     return reply
       .header("Content-Type", "text/plain; charset=utf-8")

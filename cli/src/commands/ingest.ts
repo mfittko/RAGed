@@ -9,8 +9,6 @@ import {
   listFiles,
   detectDocType,
   readFileContent,
-  normalizePathForId,
-  deriveIngestSource,
   LARGE_IMAGE_THRESHOLD_BYTES,
   DEFAULT_MAX_FILES,
   SUPPORTED_INGEST_EXTS,
@@ -377,12 +375,8 @@ export async function cmdIngest(options: IngestOptions): Promise<void> {
       const relativePath = dir
         ? path.relative(dir, filePath).replace(/\\/g, "/")
         : undefined;
-      const source = deriveIngestSource(filePath, {
-        rootDir: dir,
-        singleFile: Boolean(file),
-      });
+      const source = path.resolve(filePath).replace(/\\/g, "/");
       const item: IngestItem = {
-        id: `file:${normalizePathForId(filePath)}`,
         text,
         source,
         metadata: {

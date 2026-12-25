@@ -14,25 +14,6 @@ export const SUPPORTED_INGEST_EXTS = new Set([
   ".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp"
 ]);
 
-export function normalizePathForId(filePath: string): string {
-  return filePath.replace(/[/\\]/g, ":");
-}
-
-export function deriveIngestSource(filePath: string, options?: { rootDir?: string; singleFile?: boolean }): string {
-  if (options?.singleFile) {
-    return path.basename(filePath);
-  }
-
-  if (options?.rootDir) {
-    const relative = path.relative(options.rootDir, filePath);
-    if (relative && !relative.startsWith("..") && !path.isAbsolute(relative)) {
-      return relative.replace(/\\/g, "/");
-    }
-  }
-
-  return path.basename(filePath);
-}
-
 export function detectDocType(filePath: string): string {
   const ext = path.extname(filePath).toLowerCase();
   const extMap: Record<string, string> = {
