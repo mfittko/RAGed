@@ -1,4 +1,6 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
+import { spawn, type ChildProcess } from "node:child_process";
+import { EventEmitter } from "node:events";
 import fs from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import {
@@ -8,12 +10,72 @@ import {
   matchPrefix,
   readFileContent,
   listFiles,
+  removeUrlCredentials,
+  run,
   SUPPORTED_INGEST_EXTS,
   LARGE_IMAGE_THRESHOLD_BYTES,
   DEFAULT_MAX_FILES,
 } from "./utils.js";
 
+vi.mock("node:child_process", { spy: true });
+
 describe("utils", () => {
+  describe("removeUrlCredentials", () => {
+    it.each([
+      ["HTTP://made-up-user@example.com/a", "HTTP://example.com/a"],
+      ["https://made-up-user:made-up@pass@example.com/a", "https://example.com/a"],
+      ["'https://made-up-user@example.com' 'http://made-up-user@example.com'", "'https://example.com' 'http://example.com'"],
+      ["https://Example.com:443/a@b?c=d@e#f@g", "https://Example.com:443/a@b?c=d@e#f@g"],
+      ["https://example.com made-up-user@example.com", "https://example.com made-up-user@example.com"],
+    ])("turns %s into %s", (text, expected) => {
+      expect(removeUrlCredentials(text)).toBe(expected);
+    });
+  });
+
+  describe("run", () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it("prints each error line without URL credentials and rejects when the command fails", async () => {
+      const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+      // The last line has no line break, as when a process stops in the middle of a line.
+      const script = `
+        process.stderr.write("Cloning into 'repo'...\\nfatal: no access to 'https://made-up-user:made-up-pass@example.com/repo.git': refused"); // secret-scan:allow made-up value
+        process.exitCode = 1;
+      `;
+
+      await expect(run(process.execPath, ["-e", script])).rejects.toThrow(`${process.execPath} exited 1`);
+
+      expect(consoleError.mock.calls).toEqual([
+        ["Cloning into 'repo'..."],
+        ["fatal: no access to 'https://example.com/repo.git': refused"],
+      ]);
+    });
+
+    it("names the command and holds no arguments in the error when the command cannot start", async () => {
+      const error: Error = await run("made-up-command", ["https://made-up-user:made-up-pass@example.com/repo.git"]) // secret-scan:allow made-up value
+        .then(() => expect.unreachable(), (e) => e);
+
+      expect(error.message).toBe("spawn made-up-command ENOENT");
+      expect(error).not.toHaveProperty("spawnargs");
+    });
+
+    it("keeps the start error when the child process has no stderr", async () => {
+      vi.mocked(spawn).mockImplementationOnce(() => {
+        const child = new EventEmitter() as ChildProcess;
+        const startError = Object.assign(new Error("spawn git EMFILE"), { spawnargs: ["clone"] });
+        process.nextTick(() => child.emit("error", startError));
+        return child;
+      });
+
+      const error: Error = await run("git", ["clone"]).then(() => expect.unreachable(), (e) => e);
+
+      expect(error.message).toBe("spawn git EMFILE");
+      expect(error).not.toHaveProperty("spawnargs");
+    });
+  });
+
   describe("constants", () => {
     it("should have correct LARGE_IMAGE_THRESHOLD_BYTES", () => {
       expect(LARGE_IMAGE_THRESHOLD_BYTES).toBe(1000000);
