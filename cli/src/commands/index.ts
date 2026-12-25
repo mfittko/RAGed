@@ -119,7 +119,6 @@ export async function cmdIndex(options: IndexOptions): Promise<void> {
     if (keep) logger.info(`[rag-index] Kept temp dir: ${tmp}`);
     else await fs.rm(tmp, { recursive: true, force: true });
   }
-  // After the cleanup, because it can end the process
   finishIngest(totals);
 }
 

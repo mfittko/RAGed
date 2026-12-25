@@ -175,7 +175,8 @@ export function addIngestResult(totals: IngestTotals, result: IngestResponse): v
 export function finishIngest({ created, updated, unchanged, failed }: IngestTotals): void {
   logger.info(`[rag-index] Done. created=${created} updated=${updated} unchanged=${unchanged} failed=${failed}`);
   if (failed > 0) {
-    process.exit(1);
+    // process.exit() can cut off output that is still pending on a pipe
+    process.exitCode = 1;
   }
 }
 

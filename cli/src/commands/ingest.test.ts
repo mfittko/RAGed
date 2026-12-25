@@ -13,6 +13,10 @@ describe("ingest command", () => {
     fetchMock = globalThis.fetch;
   });
 
+  afterEach(() => {
+    process.exitCode = undefined;
+  });
+
   it("should ingest a URL with correct parameters", async () => {
     const mockResponse = {
       upserted: 5,
@@ -110,13 +114,6 @@ describe("ingest command", () => {
       errors: [{ url: "https://example.com", reason: "Not found" }],
     };
 
-    const exitSpy = process.exit;
-    let exitCode = 0;
-    process.exit = ((code: number) => {
-      exitCode = code;
-      throw new Error("exit");
-    }) as never;
-
     globalThis.fetch = async () => {
       return new Response(JSON.stringify(mockResponse), {
         status: 200,
@@ -124,14 +121,9 @@ describe("ingest command", () => {
       });
     };
 
-    try {
-      await cmdIngest({ url: "https://example.com" });
-    } catch (e) {
-      // Expected to throw
-    }
+    await cmdIngest({ url: "https://example.com" });
 
-    expect(exitCode).toBe(1);
-    process.exit = exitSpy;
+    expect(process.exitCode).toBe(1);
     globalThis.fetch = fetchMock;
   });
 
@@ -163,13 +155,6 @@ describe("ingest command", () => {
       errors: [],
     };
 
-    const exitSpy = process.exit;
-    let exitCode = 0;
-    process.exit = ((code: number) => {
-      exitCode = code;
-      throw new Error("exit");
-    }) as never;
-
     globalThis.fetch = async () => {
       return new Response(JSON.stringify(mockResponse), {
         status: 200,
@@ -177,14 +162,9 @@ describe("ingest command", () => {
       });
     };
 
-    try {
-      await cmdIngest({ url: "https://example.com" });
-    } catch (e) {
-      // The exit code is checked below
-    }
+    await cmdIngest({ url: "https://example.com" });
 
-    expect(exitCode).toBe(0);
-    process.exit = exitSpy;
+    expect(process.exitCode).toBeUndefined();
     globalThis.fetch = fetchMock;
   });
 
@@ -194,13 +174,6 @@ describe("ingest command", () => {
       errors: [{ url: "https://example.com/page1", reason: "Failed" }],
     };
 
-    const exitSpy = process.exit;
-    let exitCode = 0;
-    process.exit = ((code: number) => {
-      exitCode = code;
-      throw new Error("exit");
-    }) as never;
-
     globalThis.fetch = async () => {
       return new Response(JSON.stringify(mockResponse), {
         status: 200,
@@ -208,37 +181,20 @@ describe("ingest command", () => {
       });
     };
 
-    try {
-      await cmdIngest({ url: "https://example.com" });
-    } catch (e) {
-      // Expected to throw
-    }
+    await cmdIngest({ url: "https://example.com" });
 
-    expect(exitCode).toBe(1);
-    process.exit = exitSpy;
+    expect(process.exitCode).toBe(1);
     globalThis.fetch = fetchMock;
   });
 
   it("should handle fetch errors for URL ingestion", async () => {
-    const exitSpy = process.exit;
-    let exitCode = 0;
-    process.exit = ((code: number) => {
-      exitCode = code;
-      throw new Error("exit");
-    }) as never;
-
     globalThis.fetch = async () => {
       throw new Error("Network error");
     };
 
-    try {
-      await cmdIngest({ url: "https://example.com" });
-    } catch (e) {
-      // Expected to throw
-    }
+    await cmdIngest({ url: "https://example.com" });
 
-    expect(exitCode).toBe(1);
-    process.exit = exitSpy;
+    expect(process.exitCode).toBe(1);
     globalThis.fetch = fetchMock;
   });
 
@@ -541,6 +497,10 @@ describe("ingest command", () => {
     fetchMock = globalThis.fetch;
   });
 
+  afterEach(() => {
+    process.exitCode = undefined;
+  });
+
   it("should ingest a URL with correct parameters", async () => {
     const mockResponse = {
       upserted: 5,
@@ -638,13 +598,6 @@ describe("ingest command", () => {
       errors: [{ url: "https://example.com", reason: "Not found" }],
     };
 
-    const exitSpy = process.exit;
-    let exitCode = 0;
-    process.exit = ((code: number) => {
-      exitCode = code;
-      throw new Error("exit");
-    }) as never;
-
     globalThis.fetch = async () => {
       return new Response(JSON.stringify(mockResponse), {
         status: 200,
@@ -652,14 +605,9 @@ describe("ingest command", () => {
       });
     };
 
-    try {
-      await cmdIngest({ url: "https://example.com" });
-    } catch (e) {
-      // Expected to throw
-    }
+    await cmdIngest({ url: "https://example.com" });
 
-    expect(exitCode).toBe(1);
-    process.exit = exitSpy;
+    expect(process.exitCode).toBe(1);
     globalThis.fetch = fetchMock;
   });
 
@@ -669,13 +617,6 @@ describe("ingest command", () => {
       errors: [],
     };
 
-    const exitSpy = process.exit;
-    let exitCode = 0;
-    process.exit = ((code: number) => {
-      exitCode = code;
-      throw new Error("exit");
-    }) as never;
-
     globalThis.fetch = async () => {
       return new Response(JSON.stringify(mockResponse), {
         status: 200,
@@ -683,14 +624,9 @@ describe("ingest command", () => {
       });
     };
 
-    try {
-      await cmdIngest({ url: "https://example.com" });
-    } catch (e) {
-      // The exit code is checked below
-    }
+    await cmdIngest({ url: "https://example.com" });
 
-    expect(exitCode).toBe(0);
-    process.exit = exitSpy;
+    expect(process.exitCode).toBeUndefined();
     globalThis.fetch = fetchMock;
   });
 
@@ -700,13 +636,6 @@ describe("ingest command", () => {
       errors: [{ url: "https://example.com/page1", reason: "Failed" }],
     };
 
-    const exitSpy = process.exit;
-    let exitCode = 0;
-    process.exit = ((code: number) => {
-      exitCode = code;
-      throw new Error("exit");
-    }) as never;
-
     globalThis.fetch = async () => {
       return new Response(JSON.stringify(mockResponse), {
         status: 200,
@@ -714,37 +643,20 @@ describe("ingest command", () => {
       });
     };
 
-    try {
-      await cmdIngest({ url: "https://example.com" });
-    } catch (e) {
-      // Expected to throw
-    }
+    await cmdIngest({ url: "https://example.com" });
 
-    expect(exitCode).toBe(1);
-    process.exit = exitSpy;
+    expect(process.exitCode).toBe(1);
     globalThis.fetch = fetchMock;
   });
 
   it("should handle fetch errors for URL ingestion", async () => {
-    const exitSpy = process.exit;
-    let exitCode = 0;
-    process.exit = ((code: number) => {
-      exitCode = code;
-      throw new Error("exit");
-    }) as never;
-
     globalThis.fetch = async () => {
       throw new Error("Network error");
     };
 
-    try {
-      await cmdIngest({ url: "https://example.com" });
-    } catch (e) {
-      // Expected to throw
-    }
+    await cmdIngest({ url: "https://example.com" });
 
-    expect(exitCode).toBe(1);
-    process.exit = exitSpy;
+    expect(process.exitCode).toBe(1);
     globalThis.fetch = fetchMock;
   });
 

@@ -36,6 +36,7 @@ describe("ingest command result", () => {
   });
 
   afterEach(async () => {
+    process.exitCode = undefined;
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
@@ -43,13 +44,8 @@ describe("ingest command result", () => {
   });
 
   async function exitCodeOf(options: Parameters<typeof cmdIngest>[0]): Promise<number> {
-    const exit = vi.spyOn(process, "exit").mockImplementation(() => {
-      throw new Error("exit");
-    });
-    await cmdIngest(options).catch((error: unknown) => {
-      if (exit.mock.calls.length === 0) throw error;
-    });
-    return Number(exit.mock.calls[0]?.[0] ?? 0);
+    await cmdIngest(options);
+    return Number(process.exitCode ?? 0);
   }
 
   async function writeFiles(files: Record<string, string>): Promise<void> {
