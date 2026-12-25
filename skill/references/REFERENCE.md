@@ -50,6 +50,16 @@ Each chunk becomes a separate record with ID `<baseId>:<chunkIndex>`.
 
 **Response:** `{"ok": true, "upserted": 12}`
 
+A response with status 200 and `"ok": true` can contain failed documents. Always check `errors`:
+```json
+{
+  "ok": true,
+  "upserted": 0,
+  "errors": [{"url": "https://example.com/file.ts", "status": null, "reason": "ingest_failed"}]
+}
+```
+`url` is the URL of the failed document, or its `source` if it has no URL. The field `errors` is absent if no document failed.
+
 ### POST /query
 
 Embeds query text, performs vector similarity search.
