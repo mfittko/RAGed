@@ -48,7 +48,9 @@ export interface IngestRequest {
 export interface IngestResult {
   ok: true;
   upserted: number;
-  skipped?: number;
+  created: number;
+  updated: number;
+  unchanged: number;
   fetched?: number;
   enrichment?: {
     enqueued: number;
@@ -486,7 +488,9 @@ export async function ingest(
   }
 
   let totalUpserted = 0;
-  let skippedCount = 0;
+  let createdCount = 0;
+  let updatedCount = 0;
+  let unchangedCount = 0;
   const enrichmentTasks: EnrichmentTask[] = [];
   const docTypeCounts: Record<string, number> = {};
 
@@ -515,7 +519,7 @@ export async function ingest(
         const existingChecksum = existingChecksumsByIdentity.get(procItem.identityKey);
         if (existingChecksum === procItem.payloadChecksum) {
           // Checksum matches - skip this document as content is unchanged
-          skippedCount++;
+          unchangedCount++;
           continue;
         }
         // Checksum differs - continue with upsert to update changed content
@@ -533,36 +537,33 @@ export async function ingest(
         await client.query("BEGIN");
 
         // Upsert document
-        const docResult = await client.query<{ id: string; base_id: string }>(
-          shouldOverwrite
-            ? `INSERT INTO documents (
-                base_id, identity_key, source, item_url, doc_type, collection, repo_id, repo_url, path, lang, metadata, payload_checksum, raw_key, raw_bytes, mime_type, ingested_at
-              , raw_data
-              ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
-              ON CONFLICT (collection, identity_key)
-              DO UPDATE SET
-                source = EXCLUDED.source,
-                item_url = EXCLUDED.item_url,
-                doc_type = EXCLUDED.doc_type,
-                repo_id = EXCLUDED.repo_id,
-                repo_url = EXCLUDED.repo_url,
-                path = EXCLUDED.path,
-                lang = EXCLUDED.lang,
-                metadata = EXCLUDED.metadata,
-                payload_checksum = EXCLUDED.payload_checksum,
-                raw_key = EXCLUDED.raw_key,
-                raw_bytes = EXCLUDED.raw_bytes,
-                mime_type = EXCLUDED.mime_type,
-                raw_data = EXCLUDED.raw_data,
-                last_seen = now()
-              RETURNING id, base_id`
-            : `INSERT INTO documents (
-                base_id, identity_key, source, item_url, doc_type, collection, repo_id, repo_url, path, lang, metadata, payload_checksum, raw_key, raw_bytes, mime_type, ingested_at
-              , raw_data
-              ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
-              ON CONFLICT
-              DO NOTHING
-              RETURNING id, base_id`,
+        const docResult = await client.query<{ id: string; base_id: string; created: boolean }>(
+          `INSERT INTO documents (
+            base_id, identity_key, source, item_url, doc_type, collection, repo_id, repo_url, path, lang, metadata, payload_checksum, raw_key, raw_bytes, mime_type, ingested_at
+          , raw_data
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+          ON CONFLICT (collection, identity_key)
+          DO UPDATE SET
+            source = EXCLUDED.source,
+            item_url = EXCLUDED.item_url,
+            doc_type = EXCLUDED.doc_type,
+            repo_id = EXCLUDED.repo_id,
+            repo_url = EXCLUDED.repo_url,
+            path = EXCLUDED.path,
+            lang = EXCLUDED.lang,
+            metadata = EXCLUDED.metadata,
+            payload_checksum = EXCLUDED.payload_checksum,
+            raw_key = EXCLUDED.raw_key,
+            raw_bytes = EXCLUDED.raw_bytes,
+            mime_type = EXCLUDED.mime_type,
+            raw_data = EXCLUDED.raw_data,
+            summary = NULL,
+            summary_short = NULL,
+            summary_medium = NULL,
+            summary_long = NULL,
+            last_seen = now()
+          -- xmax is 0 only on a row that this statement inserted
+          RETURNING id, base_id, (xmax = 0) AS created`,
           [
             procItem.baseId,
             procItem.identityKey,
@@ -584,37 +585,15 @@ export async function ingest(
           ]
         );
 
-        if (docResult.rowCount === 0) {
-          await client.query("COMMIT");
-          skippedCount++;
-          existingChecksumsByIdentity.set(procItem.identityKey, procItem.payloadChecksum);
-          continue;
-        }
+        const { id: documentId, base_id: persistedBaseId, created } = docResult.rows[0];
 
-        const documentId = docResult.rows[0].id;
-        const persistedBaseId = docResult.rows[0].base_id;
+        await client.query(`DELETE FROM chunks WHERE document_id = $1`, [documentId]);
+        await client.query(`DELETE FROM document_entity_mentions WHERE document_id = $1`, [documentId]);
 
-        if (procItem.shouldStoreRaw) {
-          const rawUpload = await uploadRawBlob({
-            documentId,
-            source: procItem.source,
-            body: procItem.rawData,
-            mimeType: procItem.rawMimeType,
-          });
-
-          await client.query(
-            `UPDATE documents
-             SET raw_key = $2, raw_bytes = $3, mime_type = $4, payload_checksum = $5
-             WHERE id = $1`,
-            [documentId, rawUpload.key, rawUpload.bytes, rawUpload.mimeType, procItem.payloadChecksum],
-          );
-        }
-
-        // Upsert embedded chunks in batches
+        // Insert embedded chunks in batches
         for (const batch of chunkBatches) {
           const { batchStart, chunks: batchChunks, vectors: batchVectors } = batch;
 
-          // Upsert chunks
           const chunkValues: unknown[] = [];
           const chunkRows: string[] = [];
 
@@ -646,19 +625,7 @@ export async function ingest(
           await client.query(
             `INSERT INTO chunks (
               document_id, chunk_index, text, embedding, enrichment_status, tier1_meta, repo_id, repo_url, path, lang, doc_type, item_url
-            ) VALUES ${chunkRows.join(", ")}
-            ON CONFLICT (document_id, chunk_index)
-            DO UPDATE SET
-              text = EXCLUDED.text,
-              embedding = EXCLUDED.embedding,
-              enrichment_status = EXCLUDED.enrichment_status,
-              tier1_meta = EXCLUDED.tier1_meta,
-              repo_id = EXCLUDED.repo_id,
-              repo_url = EXCLUDED.repo_url,
-              path = EXCLUDED.path,
-              lang = EXCLUDED.lang,
-              doc_type = EXCLUDED.doc_type,
-              item_url = EXCLUDED.item_url`,
+            ) VALUES ${chunkRows.join(", ")}`,
             chunkValues
           );
 
@@ -687,7 +654,29 @@ export async function ingest(
           }
         }
 
+        // Last, because the object key is stable: an upload replaces the old original and cannot roll back
+        if (procItem.shouldStoreRaw) {
+          const rawUpload = await uploadRawBlob({
+            documentId,
+            source: procItem.source,
+            body: procItem.rawData,
+            mimeType: procItem.rawMimeType,
+          });
+
+          await client.query(
+            `UPDATE documents
+             SET raw_key = $2, raw_bytes = $3, mime_type = $4, payload_checksum = $5
+             WHERE id = $1`,
+            [documentId, rawUpload.key, rawUpload.bytes, rawUpload.mimeType, procItem.payloadChecksum],
+          );
+        }
+
         await client.query("COMMIT");
+        if (created) {
+          createdCount++;
+        } else {
+          updatedCount++;
+        }
         existingChecksumsByIdentity.set(procItem.identityKey, procItem.payloadChecksum);
       } catch (error) {
         await client.query("ROLLBACK");
@@ -717,7 +706,9 @@ export async function ingest(
     const result: IngestResult = {
       ok: true,
       upserted: totalUpserted,
-      skipped: skippedCount,
+      created: createdCount,
+      updated: updatedCount,
+      unchanged: unchangedCount,
       enrichment: {
         enqueued: enrichmentTasks.length,
         docTypes: docTypeCounts,
@@ -738,7 +729,9 @@ export async function ingest(
   const result: IngestResult = { 
     ok: true, 
     upserted: totalUpserted,
-    skipped: skippedCount,
+    created: createdCount,
+    updated: updatedCount,
+    unchanged: unchangedCount,
   };
   
   if (fetchedCount > 0) {

@@ -249,7 +249,7 @@ describe("ingest service", () => {
     expect(result.errors![0].reason).toContain("nesting depth");
   });
 
-  it("uses collection+identity conflict handling for overwrite upserts", async () => {
+  it.each([true, false])("updates the document on a collection+identity conflict with overwrite %s", async (overwrite) => {
     let documentInsertSql = "";
 
     const query = vi.fn(async (sql: string) => {
@@ -274,49 +274,13 @@ describe("ingest service", () => {
 
     await ingest(
       {
-        overwrite: true,
+        overwrite,
         items: [{ text: "hello world", source: "test.txt" }],
       },
       "test-col"
     );
 
-    expect(documentInsertSql).toContain("ON CONFLICT (collection, identity_key)");
-  });
-
-  it("uses generic conflict do nothing when overwrite is disabled", async () => {
-    let documentInsertSql = "";
-
-    const query = vi.fn(async (sql: string) => {
-      if (sql.includes("INSERT INTO documents")) {
-        documentInsertSql = sql;
-        return { rowCount: 1, rows: [{ id: "doc-1", base_id: "base-1" }] };
-      }
-
-      if (sql.includes("SELECT identity_key")) {
-        return { rowCount: 0, rows: [] };
-      }
-
-      return { rowCount: 1, rows: [] };
-    });
-
-    vi.mocked(getPool).mockReturnValue({
-      connect: vi.fn(async () => ({
-        query,
-        release: vi.fn(),
-      })),
-    } as any);
-
-    await ingest(
-      {
-        overwrite: false,
-        items: [{ text: "hello world", source: "test.txt" }],
-      },
-      "test-col"
-    );
-
-    expect(documentInsertSql).toContain("ON CONFLICT");
-    expect(documentInsertSql).toContain("DO NOTHING");
-    expect(documentInsertSql).not.toContain("ON CONFLICT (collection, identity_key)");
+    expect(documentInsertSql).toMatch(/ON CONFLICT \(collection, identity_key\)\s+DO UPDATE/);
   });
 
   it("reports error for circular reference in metadata and continues with other items", async () => {

@@ -100,7 +100,9 @@ export interface CollectionStats {
 
 export interface IngestResponse {
   upserted: number;
-  skipped?: number;
+  created: number;
+  updated: number;
+  unchanged: number;
   errors?: Array<{
     url: string;
     reason: string;

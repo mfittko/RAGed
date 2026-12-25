@@ -1,6 +1,8 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { closePool, query, runMigrations } from "../db.js";
+import { shouldStoreRawBlob, uploadRawBlob } from "../blob-store.js";
+import { closePool, getPool, query, runMigrations } from "../db.js";
+import { embed } from "../embeddings.js";
 import { buildApp } from "../server.js";
 import { getEnrichmentStatus } from "./enrichment.js";
 import { ingest } from "./ingest.js";
@@ -15,6 +17,12 @@ vi.mock("../embeddings.js", () => ({
 }));
 
 vi.mock("./url-fetch.js", () => ({ fetchUrls: vi.fn() }));
+
+vi.mock("../blob-store.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../blob-store.js")>()),
+  shouldStoreRawBlob: vi.fn(() => false),
+  uploadRawBlob: vi.fn(),
+}));
 
 function mockFetchedPages(pages: Array<{ url: string; resolvedUrl: string; text: string }>): void {
   vi.mocked(fetchUrls).mockResolvedValueOnce({
@@ -97,6 +105,7 @@ describe.skipIf(!process.env.DATABASE_URL)("document identity (requires DATABASE
     vi.unstubAllEnvs();
     await query(`DELETE FROM task_queue WHERE starts_with(payload->>'collection', $1)`, [prefix]);
     await query(`DELETE FROM documents WHERE starts_with(collection, $1)`, [prefix]);
+    await query(`DELETE FROM entities WHERE starts_with(name, $1)`, [prefix]);
     await closePool();
   });
 
@@ -106,7 +115,7 @@ describe.skipIf(!process.env.DATABASE_URL)("document identity (requires DATABASE
 
     const result = await ingest({ items: urls.map((url) => ({ url })) }, first);
 
-    expect(result.skipped).toBe(0);
+    expect(result.created).toBe(2);
     expect(await storedTexts(first)).toEqual(["page 1", "page 2"]);
   });
 
@@ -153,7 +162,7 @@ describe.skipIf(!process.env.DATABASE_URL)("document identity (requires DATABASE
         { items: [{ id: baseId, source: "/docs/same.md", text: "same text" }] },
         collection,
       );
-      expect(result.skipped).toBe(0);
+      expect(result.created).toBe(1);
     }
 
     expect(await storedTexts(first)).toEqual(["same text"]);
@@ -231,6 +240,199 @@ describe.skipIf(!process.env.DATABASE_URL)("document identity (requires DATABASE
         expect(res.body).toBe(`text of ${collection}`);
       }
       await app.close();
+    });
+  });
+
+  describe("update of a stored document", () => {
+    const source = "/docs/updated.md";
+    const longText = ["a", "b", "c"].map((letter) => letter.repeat(1500)).join("\n");
+
+    function ingestText(text: string, overwrite = false) {
+      return ingest({ overwrite, items: [{ id: baseId, source, text }] }, first);
+    }
+
+    async function storedRows() {
+      const documents = await query<{ row: Record<string, unknown> }>(
+        `SELECT to_jsonb(d) AS row FROM documents d WHERE collection = $1 ORDER BY identity_key`,
+        [first],
+      );
+      const chunks = await query<{ row: Record<string, unknown> }>(
+        `SELECT to_jsonb(c) - 'embedding' AS row FROM chunks c JOIN documents d ON d.id = c.document_id
+         WHERE d.collection = $1 ORDER BY d.identity_key, c.chunk_index`,
+        [first],
+      );
+      const mentions = await query<{ row: Record<string, unknown> }>(
+        `SELECT to_jsonb(m) AS row FROM document_entity_mentions m JOIN documents d ON d.id = m.document_id
+         WHERE d.collection = $1 ORDER BY m.entity_id`,
+        [first],
+      );
+      return {
+        documents: documents.rows.map(({ row }) => row),
+        chunks: chunks.rows.map(({ row }) => row),
+        mentions: mentions.rows.map(({ row }) => row),
+      };
+    }
+
+    function submitEnrichment() {
+      return submitTaskResult(randomUUID(), {
+        chunkId: `${baseId}:0`,
+        collection: first,
+        tier2: { old: true },
+        tier3: { old: true, summary_short: "short", summary_medium: "medium", summary_long: "long" },
+        entities: [{ name: `${prefix}-old-entity`, type: "test" }],
+      });
+    }
+
+    async function ingestEnriched(text: string) {
+      await ingestText(text);
+      await submitEnrichment();
+      const stored = await storedRows();
+      expect(stored.documents).toMatchObject([
+        { summary: "medium", summary_short: "short", summary_medium: "medium", summary_long: "long" },
+      ]);
+      expect(stored.chunks[0]).toMatchObject({
+        tier2_meta: { old: true },
+        tier3_meta: { old: true },
+        enriched_at: expect.any(String),
+      });
+      expect(stored.mentions).toHaveLength(1);
+      return stored;
+    }
+
+    it("stores a changed text, checksum and metadata on the same document row without overwrite", async () => {
+      await ingest({ items: [{ id: baseId, source, text: "old", metadata: { version: 1 } }] }, first);
+      const before = await storedRows();
+
+      const result = await ingest({ items: [{ source, text: "new", metadata: { version: 2 } }] }, first);
+
+      const after = await storedRows();
+      expect(result).toMatchObject({ created: 0, updated: 1, unchanged: 0 });
+      expect(after.documents).toEqual([
+        {
+          ...before.documents[0],
+          metadata: { version: 2 },
+          payload_checksum: createHash("sha256").update("new").digest("hex"),
+          raw_data: `\\x${Buffer.from("new").toString("hex")}`,
+          updated_at: expect.any(String),
+          last_seen: expect.any(String),
+        },
+      ]);
+      expect(await storedTexts(first)).toEqual(["new"]);
+    });
+
+    it.each([false, true])("replaces all chunks and enrichment data of the old text with overwrite %s", async (overwrite) => {
+      const before = await ingestEnriched(longText);
+      expect(before.chunks).toHaveLength(3);
+
+      await ingestText("short text", overwrite);
+
+      const after = await storedRows();
+      expect(after.chunks).toMatchObject([
+        { chunk_index: 0, text: "short text", tier2_meta: null, tier3_meta: null, enriched_at: null },
+      ]);
+      expect(after.documents).toMatchObject([
+        { id: before.documents[0].id, summary: null, summary_short: null, summary_medium: null, summary_long: null },
+      ]);
+      expect(after.mentions).toEqual([]);
+    });
+
+    it("keeps the old document and uploads no raw original if a chunk insert fails", async () => {
+      const before = await ingestEnriched("old");
+      vi.mocked(shouldStoreRawBlob).mockReturnValueOnce(true);
+      vi.mocked(embed).mockResolvedValueOnce([Array(VECTOR_LENGTH - 1).fill(0.1)]);
+
+      await expect(ingestText("new")).rejects.toThrow(/dimensions/);
+
+      expect(await storedRows()).toEqual(before);
+      expect(uploadRawBlob).not.toHaveBeenCalled();
+    });
+
+    it("lets a result submit with a summary wait for an update of the same document", async () => {
+      await ingestText("old");
+      const updater = await getPool().connect();
+      try {
+        await updater.query("BEGIN");
+        const updated = await updater.query<{ id: string; pid: number }>(
+          `UPDATE documents SET summary = NULL WHERE collection = $1 RETURNING id, pg_backend_pid() AS pid`,
+          [first],
+        );
+        const { id, pid } = updated.rows[0];
+        const outcome = submitEnrichment().then(
+          () => "submitted",
+          (error: Error) => error.message,
+        );
+        await vi.waitFor(async () => {
+          const waiting = await query(`SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))`, [pid]);
+          expect(waiting.rowCount).toBe(1);
+        });
+
+        await updater.query(`DELETE FROM chunks WHERE document_id = $1`, [id]);
+        await updater.query("COMMIT");
+
+        expect(await outcome).toBe("submitted");
+      } finally {
+        await updater.query("ROLLBACK");
+        updater.release();
+      }
+      expect((await storedRows()).documents).toMatchObject([{ summary: "medium" }]);
+    });
+
+    it("refuses a new source with the id of another document and keeps that document", async () => {
+      await ingestText("first text");
+      const before = await storedRows();
+      const app = buildApp();
+
+      const res = await app.inject({
+        method: "POST",
+        url: "/ingest",
+        payload: { collection: first, items: [{ id: baseId, source: "/docs/other.md", text: "other text" }] },
+      });
+      await app.close();
+
+      expect(res.statusCode).toBe(500);
+      expect(await storedRows()).toEqual(before);
+    });
+
+    it("writes unchanged bytes again with overwrite and reports an update", async () => {
+      const before = await ingestEnriched("same");
+
+      const result = await ingestText("same", true);
+
+      const after = await storedRows();
+      expect(result).toMatchObject({ upserted: 1, created: 0, updated: 1, unchanged: 0 });
+      expect(after.documents[0].id).toBe(before.documents[0].id);
+      expect(after.chunks).toHaveLength(1);
+      expect(after.chunks[0].id).not.toBe(before.chunks[0].id);
+      expect(after.chunks[0].text).toBe("same");
+    });
+
+    it("writes nothing for unchanged bytes without overwrite", async () => {
+      const before = await ingestEnriched("same");
+
+      const result = await ingestText("same");
+
+      expect(result).toMatchObject({ upserted: 0, created: 0, updated: 0, unchanged: 1 });
+      expect(await storedRows()).toEqual(before);
+    });
+
+    it("POST /ingest counts created, updated and unchanged documents", async () => {
+      const unchanged = { source: "/docs/unchanged.md", text: "same" };
+      await ingest({ items: [{ source, text: "old" }, unchanged] }, first);
+      const app = buildApp();
+
+      const res = await app.inject({
+        method: "POST",
+        url: "/ingest",
+        payload: {
+          collection: first,
+          items: [{ source: "/docs/created.md", text: "new" }, { source, text: longText }, unchanged],
+        },
+      });
+      await app.close();
+
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({ ok: true, upserted: 4, created: 1, updated: 1, unchanged: 1 });
+      expect(res.json()).not.toHaveProperty("skipped");
     });
   });
 });

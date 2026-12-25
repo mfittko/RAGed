@@ -446,7 +446,7 @@ export function registerIngestCommand(program: Command): void {
     .option("--ignore <patterns>", "Comma-separated ignore patterns (e.g. tmp/**,**/*.tmp)")
     .option("--ignore-file <path>", "Path to file with ignore patterns (one per line)")
     .option("--no-enrich", "Disable enrichment")
-    .option("--overwrite", "Overwrite existing documents for matching source/identity")
+    .option("--overwrite", "Also write unchanged documents again. Removes their enrichment data until enrichment runs again")
     .option("--doc-type <type>", "Override document type detection")
     .option("--urls-file <path>", "File containing URLs to ingest (one per line)")
     .option("--url-check", "Check each URL for meaningful content before ingesting (requires OPENAI_API_KEY)")
