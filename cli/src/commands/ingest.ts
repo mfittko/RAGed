@@ -6,14 +6,20 @@ import { getDefaultApiUrl } from "../lib/env.js";
 import { logger } from "../lib/logger.js";
 import { checkUrls } from "../lib/url-check.js";
 import {
+  addIngestResult,
+  finishIngest,
   listFiles,
   detectDocType,
   readFileContent,
   LARGE_IMAGE_THRESHOLD_BYTES,
   DEFAULT_MAX_FILES,
   SUPPORTED_INGEST_EXTS,
+  type IngestTotals,
 } from "../lib/utils.js";
-import type { IngestItem, IngestResponse } from "../lib/types.js";
+import type { IngestItem } from "../lib/types.js";
+
+// The API refuses a request with more URLs.
+const MAX_URLS_PER_REQUEST = 50;
 
 interface IngestOptions {
   file?: string;
@@ -133,13 +139,14 @@ async function flushBatch(
   enrich: boolean,
   overwrite: boolean,
   batchItems: IngestItem[],
+  totals: IngestTotals,
 ): Promise<void> {
   if (batchItems.length === 0) {
     return;
   }
 
   try {
-    await ingest(api, collection, batchItems, token, enrich, overwrite);
+    addIngestResult(totals, await ingest(api, collection, batchItems, token, enrich, overwrite));
     return;
   } catch (error) {
     const status = parseIngestErrorStatus(error);
@@ -149,23 +156,24 @@ async function flushBatch(
       logger.warn(
         `[rag-index] Batch too large (${batchItems.length} items). Retrying in smaller chunks.`
       );
-      await flushBatch(api, collection, token, enrich, overwrite, batchItems.slice(0, mid));
-      await flushBatch(api, collection, token, enrich, overwrite, batchItems.slice(mid));
+      await flushBatch(api, collection, token, enrich, overwrite, batchItems.slice(0, mid), totals);
+      await flushBatch(api, collection, token, enrich, overwrite, batchItems.slice(mid), totals);
       return;
     }
 
     if (batchItems.length > 1) {
       logger.warn(
-        `[rag-index] Batch ingest failed for ${batchItems.length} items. Retrying each file individually.`
+        `[rag-index] Batch ingest failed for ${batchItems.length} items. Retrying each item individually.`
       );
       for (const item of batchItems) {
-        await flushBatch(api, collection, token, enrich, overwrite, [item]);
+        await flushBatch(api, collection, token, enrich, overwrite, [item], totals);
       }
       return;
     }
 
+    totals.failed += 1;
     const item = batchItems[0];
-    const source = String(item.source || item.id || "unknown");
+    const source = String(item.source || item.url || item.id || "unknown");
 
     if (status === 413) {
       logger.error(
@@ -240,6 +248,8 @@ export async function cmdIngest(options: IngestOptions): Promise<void> {
     process.exit(2);
   }
 
+  const totals: IngestTotals = { created: 0, updated: 0, unchanged: 0, failed: 0 };
+
   // Handle URL ingestion (single or batch)
   if (urlsToIngest.length > 0) {
     // Optional URL content check via OpenAI
@@ -266,51 +276,26 @@ export async function cmdIngest(options: IngestOptions): Promise<void> {
       }
 
       urlsToIngest = passed.map((r) => r.url);
-
-      if (urlsToIngest.length === 0) {
-        logger.info("[url-check] No URLs passed content check. Nothing to ingest.");
-        return;
-      }
     }
 
     // Ingest URLs in batches
-    let totalUpserted = 0;
-    let totalErrors = 0;
+    const urlBatchSize = Math.min(batchSize, MAX_URLS_PER_REQUEST);
 
-    for (let i = 0; i < urlsToIngest.length; i += batchSize) {
-      const batch = urlsToIngest.slice(i, i + batchSize);
+    for (let i = 0; i < urlsToIngest.length; i += urlBatchSize) {
+      const batch = urlsToIngest.slice(i, i + urlBatchSize);
       const batchItems: IngestItem[] = batch.map((u) => {
         const item: IngestItem = { url: u };
         if (docTypeOverride) item.docType = docTypeOverride;
         return item;
       });
 
-      const batchNum = Math.floor(i / batchSize) + 1;
-      const totalBatches = Math.ceil(urlsToIngest.length / batchSize);
+      const batchNum = Math.floor(i / urlBatchSize) + 1;
+      const totalBatches = Math.ceil(urlsToIngest.length / urlBatchSize);
       logger.info(`[rag-index] Ingesting URL batch ${batchNum}/${totalBatches} (${batch.length} URLs)...`);
-
-      try {
-        const result = await ingest(api, collection, batchItems, token, enrich, overwrite);
-
-        if (result.errors && result.errors.length > 0) {
-          for (const err of result.errors) {
-            logger.error(`✗ Failed to ingest ${err.url} — ${err.reason}`);
-          }
-          totalErrors += result.errors.length;
-        }
-
-        totalUpserted += result.upserted;
-      } catch (err) {
-        logger.error(`✗ Batch ${batchNum} failed:`, err);
-        totalErrors += batch.length;
-      }
+      await flushBatch(api, collection, token, enrich, overwrite, batchItems, totals);
     }
 
-    logger.info(`[rag-index] Done. Ingested ${totalUpserted} chunks from ${urlsToIngest.length} URL(s). Errors: ${totalErrors}`);
-
-    if (totalUpserted === 0) {
-      process.exit(1);
-    }
+    finishIngest(totals);
     return;
   }
 
@@ -365,7 +350,14 @@ export async function cmdIngest(options: IngestOptions): Promise<void> {
       }
       
       const { text, metadata = {}, rawData, rawMimeType } = await readFileContent(filePath, docType);
-      
+
+      // The API refuses a whole request that contains an empty text
+      if (!text.trim()) {
+        logger.error(`✗ Failed to ingest ${filePath} — no_extractable_text`);
+        totals.failed += 1;
+        continue;
+      }
+
       // Warn about large images (check original file size from metadata)
       if (docType === "image" && typeof metadata.sizeBytes === "number" && metadata.sizeBytes > LARGE_IMAGE_THRESHOLD_BYTES) {
         logger.warn(`[rag-index] Warning: Large image file (${Math.round(metadata.sizeBytes / 1024)}KB) will be base64-encoded: ${filePath}`);
@@ -409,9 +401,10 @@ export async function cmdIngest(options: IngestOptions): Promise<void> {
         logger.info(
           `[rag-index] Ingesting batch ${batchNumber} (${batchItems.length} files, ${batchStart}-${batchEnd}/${filesToProcess.length}, ${progressPct}%)...`
         );
-        await flushBatch(api, collection, token, enrich, overwrite, batchItems);
+        await flushBatch(api, collection, token, enrich, overwrite, batchItems, totals);
       }
     } catch (err) {
+      totals.failed += 1;
       logger.error(`[rag-index] Error processing ${filePath}:`, err);
     }
   }
@@ -425,10 +418,10 @@ export async function cmdIngest(options: IngestOptions): Promise<void> {
     logger.info(
       `[rag-index] Ingesting final batch ${batchNumber} (${batchItems.length} files, ${batchStart}-${batchEnd}/${filesToProcess.length}, ${progressPct}%)...`
     );
-    await flushBatch(api, collection, token, enrich, overwrite, batchItems);
+    await flushBatch(api, collection, token, enrich, overwrite, batchItems, totals);
   }
-  
-  logger.info(`[rag-index] Done. Queued ${queuedForIngest}/${filesToProcess.length} files for ingestion.`);
+
+  finishIngest(totals);
 }
 
 export function registerIngestCommand(program: Command): void {
@@ -442,7 +435,7 @@ export function registerIngestCommand(program: Command): void {
     .option("--collection <name>", "Collection name", "docs")
     .option("--token <token>", "Bearer token for auth")
     .option("--maxFiles <number>", "Maximum files to process from directory", String(DEFAULT_MAX_FILES))
-    .option("--batchSize <number>", "Number of files to ingest per batch", "10")
+    .option("--batchSize <number>", "Number of files or URLs per request (at most 50 URLs)", "10")
     .option("--ignore <patterns>", "Comma-separated ignore patterns (e.g. tmp/**,**/*.tmp)")
     .option("--ignore-file <path>", "Path to file with ignore patterns (one per line)")
     .option("--no-enrich", "Disable enrichment")

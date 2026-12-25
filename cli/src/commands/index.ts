@@ -5,11 +5,14 @@ import type { Command } from "commander";
 import { ingest } from "../lib/api-client.js";
 import { logger } from "../lib/logger.js";
 import {
+  addIngestResult,
+  finishIngest,
   run,
   listFiles,
   isTextLike,
   matchPrefix,
   extToLang,
+  type IngestTotals,
 } from "../lib/utils.js";
 import type { IngestItem } from "../lib/types.js";
 
@@ -65,6 +68,7 @@ export async function cmdIndex(options: IndexOptions): Promise<void> {
 
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "rag-index-"));
   const repoDir = path.join(tmp, "repo");
+  const totals: IngestTotals = { created: 0, updated: 0, unchanged: 0, failed: 0 };
   try {
     const cloneArgs = ["clone", "--depth", "1"];
     if (branch) cloneArgs.push("--branch", String(branch));
@@ -103,19 +107,20 @@ export async function cmdIndex(options: IndexOptions): Promise<void> {
 
       if (items.length >= 50) {
         logger.info(`[rag-index] Ingesting batch (${items.length})...`);
-        await ingest(api, collection, items.splice(0, items.length), token, enrich, overwrite);
+        addIngestResult(totals, await ingest(api, collection, items.splice(0, items.length), token, enrich, overwrite));
       }
     }
 
     if (items.length) {
       logger.info(`[rag-index] Ingesting final batch (${items.length})...`);
-      await ingest(api, collection, items, token, enrich, overwrite);
+      addIngestResult(totals, await ingest(api, collection, items, token, enrich, overwrite));
     }
-    logger.info(`[rag-index] Done. repoId=${repoId}`);
   } finally {
     if (keep) logger.info(`[rag-index] Kept temp dir: ${tmp}`);
     else await fs.rm(tmp, { recursive: true, force: true });
   }
+  // After the cleanup, because it can end the process
+  finishIngest(totals);
 }
 
 export function registerIndexCommand(program: Command): void {

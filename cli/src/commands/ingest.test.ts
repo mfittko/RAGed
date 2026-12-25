@@ -157,10 +157,41 @@ describe("ingest command", () => {
     process.exit = exitSpy;
   });
 
-  it("should handle URL with no content ingested", async () => {
+  it("should not exit with an error when a URL has no written chunks and no error entry", async () => {
     const mockResponse = {
       upserted: 0,
       errors: [],
+    };
+
+    const exitSpy = process.exit;
+    let exitCode = 0;
+    process.exit = ((code: number) => {
+      exitCode = code;
+      throw new Error("exit");
+    }) as never;
+
+    globalThis.fetch = async () => {
+      return new Response(JSON.stringify(mockResponse), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+
+    try {
+      await cmdIngest({ url: "https://example.com" });
+    } catch (e) {
+      // The exit code is checked below
+    }
+
+    expect(exitCode).toBe(0);
+    process.exit = exitSpy;
+    globalThis.fetch = fetchMock;
+  });
+
+  it("should exit with error after a partial success", async () => {
+    const mockResponse = {
+      upserted: 2,
+      errors: [{ url: "https://example.com/page1", reason: "Failed" }],
     };
 
     const exitSpy = process.exit;
@@ -185,24 +216,6 @@ describe("ingest command", () => {
 
     expect(exitCode).toBe(1);
     process.exit = exitSpy;
-    globalThis.fetch = fetchMock;
-  });
-
-  it("should handle URL with partial success", async () => {
-    const mockResponse = {
-      upserted: 2,
-      errors: [{ url: "https://example.com/page1", reason: "Failed" }],
-    };
-
-    globalThis.fetch = async () => {
-      return new Response(JSON.stringify(mockResponse), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      });
-    };
-
-    await cmdIngest({ url: "https://example.com" });
-
     globalThis.fetch = fetchMock;
   });
 
@@ -650,10 +663,41 @@ describe("ingest command", () => {
     globalThis.fetch = fetchMock;
   });
 
-  it("should handle URL with no content ingested", async () => {
+  it("should not exit with an error when a URL has no written chunks and no error entry", async () => {
     const mockResponse = {
       upserted: 0,
       errors: [],
+    };
+
+    const exitSpy = process.exit;
+    let exitCode = 0;
+    process.exit = ((code: number) => {
+      exitCode = code;
+      throw new Error("exit");
+    }) as never;
+
+    globalThis.fetch = async () => {
+      return new Response(JSON.stringify(mockResponse), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+
+    try {
+      await cmdIngest({ url: "https://example.com" });
+    } catch (e) {
+      // The exit code is checked below
+    }
+
+    expect(exitCode).toBe(0);
+    process.exit = exitSpy;
+    globalThis.fetch = fetchMock;
+  });
+
+  it("should exit with error after a partial success", async () => {
+    const mockResponse = {
+      upserted: 2,
+      errors: [{ url: "https://example.com/page1", reason: "Failed" }],
     };
 
     const exitSpy = process.exit;
@@ -678,24 +722,6 @@ describe("ingest command", () => {
 
     expect(exitCode).toBe(1);
     process.exit = exitSpy;
-    globalThis.fetch = fetchMock;
-  });
-
-  it("should handle URL with partial success", async () => {
-    const mockResponse = {
-      upserted: 2,
-      errors: [{ url: "https://example.com/page1", reason: "Failed" }],
-    };
-
-    globalThis.fetch = async () => {
-      return new Response(JSON.stringify(mockResponse), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      });
-    };
-
-    await cmdIngest({ url: "https://example.com" });
-
     globalThis.fetch = fetchMock;
   });
 
