@@ -12,6 +12,19 @@ When `RAGED_API_TOKEN` is set, all endpoints except `GET /healthz` require:
 Authorization: Bearer <token>
 ```
 
+## Rate limiting
+
+The API accepts `RATE_LIMIT_MAX` requests per minute from each client address. The default is 100. The API refuses further requests with status `429` until the minute ends. Each API replica keeps its own count.
+
+These routes are exempt:
+
+- `GET /healthz`
+- The [internal worker endpoints](#internal-worker-endpoints)
+
+The API counts by the client address that it sees. Behind a proxy, this is the proxy address, so all clients share one limit. Set `TRUST_PROXY=true` to count by the address that the proxy forwards. Use this only if the proxy replaces the `X-Forwarded-For` header that the client sends and clients cannot reach the API directly. Otherwise a client can send a false address and avoid the limit.
+
+The CLI command `ingest` skips files that the API refuses with `429`. Before a bulk ingest that needs more requests per minute than the limit, set a higher `RATE_LIMIT_MAX` on the API.
+
 ## Endpoints
 
 ### GET /healthz
