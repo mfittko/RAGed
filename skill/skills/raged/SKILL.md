@@ -295,7 +295,7 @@ node dist/index.js index \
 | `--api` | string | `http://localhost:8080` | raged API URL |
 | `--collection` | string | `docs` | Target collection |
 | `--branch` | string | _(default)_ | Branch to clone |
-| `--repoId` | string | _(repo URL)_ | Stable identifier for the repo |
+| `--repoId` | string | _(repo URL without credentials)_ | Stable identifier for the repo |
 | `--token` | string | _(from env)_ | Bearer token |
 | `--include` | string | _(all)_ | Only index files matching this prefix |
 | `--exclude` | string | _(none)_ | Skip files matching this prefix |

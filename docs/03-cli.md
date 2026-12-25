@@ -22,11 +22,11 @@ node dist/index.js index --repo <git-url> [options]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--repo` | _(required)_ | Git URL to clone |
+| `--repo` | _(required)_ | Git URL to clone. Credentials in an `http` or `https` URL are used only for the clone |
 | `--api` | `http://localhost:8080` | RAG API URL |
 | `--collection` | `docs` | Collection name |
 | `--branch` | _(default branch)_ | Git branch to clone |
-| `--repoId` | _(repo URL)_ | Stable identifier for this repo |
+| `--repoId` | _(repo URL without credentials)_ | Stable identifier for this repo |
 | `--token` | _(env `RAGED_API_TOKEN`)_ | Bearer token for auth |
 | `--include` | _(all)_ | Only index files matching this path prefix |
 | `--exclude` | _(none)_ | Skip files matching this path prefix |
@@ -38,6 +38,10 @@ node dist/index.js index --repo <git-url> [options]
 | `--doc-type` | _(auto-detect)_ | Override document type detection |
 
 The command ends with the counts and the exit code that [Result and exit code](#result-and-exit-code) describes. It leaves out empty and unreadable files without a message. If the API refuses a batch, the command stops with a non-zero exit code.
+
+**Credentials in the repository URL:**
+- `--keep` keeps the credentials in `.git/config` of the temporary folder.
+- Earlier versions of the CLI stored the credentials with each document. A new run does not clean these documents. Revoke a token that was stored.
 
 ### query
 
