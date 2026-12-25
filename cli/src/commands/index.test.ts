@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import type { IngestItem } from "../lib/types.js";
 import * as utils from "../lib/utils.js";
 import { cmdIndex } from "./index.js";
 
@@ -167,6 +168,79 @@ describe("index command", () => {
 
       expect(process.exitCode).toBeUndefined();
       expect(output).toContain("[rag-index] Done. created=50 updated=0 unchanged=1 failed=0\n");
+    });
+
+    it.each([
+      ["https://made-up-user@example.com/repo.git", "https://example.com/repo.git"],
+      ["https://made-up-user:made-up-pass@example.com/repo.git", "https://example.com/repo.git"], // secret-scan:allow made-up value
+      ["https://example.com/repo.git", "https://example.com/repo.git"],
+      ["git@example.com:org/repo.git", "git@example.com:org/repo.git"],
+      ["ssh://git@example.com/org/repo.git", "ssh://git@example.com/org/repo.git"],
+    ])("clones %s and sends %s to the API", async (repo, sentUrl) => {
+      const items: IngestItem[] = [];
+      vi.stubGlobal("fetch", async (_url: string, init: { body: string }) => {
+        items.push(...JSON.parse(init.body).items);
+        return Response.json({ ok: true, upserted: 1, created: 1, updated: 0, unchanged: 0 });
+      });
+
+      await cmdIndex({ repo });
+
+      expect(utils.run).toHaveBeenCalledExactlyOnceWith("git", ["clone", "--depth", "1", repo, cloneDir]);
+      expect(items).toHaveLength(51);
+      for (const item of items) {
+        const file = item.metadata?.path;
+        expect(item).toMatchObject({
+          id: `${sentUrl}:${file}`,
+          source: `${sentUrl}#${file}`,
+          metadata: { repoId: sentUrl, repoUrl: sentUrl },
+        });
+      }
+    });
+
+    describe("output for a URL with credentials", () => {
+      const repo = "https://made-up-user:made-up-pass@example.com/repo.git"; // secret-scan:allow made-up value
+
+      // Answers each request with a response that contains the received source.
+      function stubSourceResponse(respond: (source: string) => Response): void {
+        vi.stubGlobal("fetch", async (_url: string, init: { body: string }) =>
+          respond(JSON.parse(init.body).items[0].source));
+      }
+
+      function expectNoCredentials(text: string): void {
+        expect(text).toContain("https://example.com/repo.git");
+        expect(text).not.toContain("made-up-user");
+        expect(text).not.toContain("made-up-pass");
+      }
+
+      it("has no credentials when all documents are stored", async () => {
+        stubResponses({ created: 50, updated: 0, unchanged: 0 }, { created: 1, updated: 0, unchanged: 0 });
+
+        await cmdIndex({ repo });
+
+        expect(output).toContain("failed=0");
+        expectNoCredentials(output);
+      });
+
+      it("has no credentials when the API returns an error entry with the received source", async () => {
+        stubSourceResponse((source) => Response.json({
+          ok: true, upserted: 0, created: 0, updated: 0, unchanged: 0, errors: [{ url: source, reason: "ingest_failed" }],
+        }));
+
+        await cmdIndex({ repo });
+
+        expect(output).toContain("Failed to ingest https://example.com/repo.git#");
+        expectNoCredentials(output);
+      });
+
+      it("has no credentials when the API refuses the request", async () => {
+        stubSourceResponse((source) => Response.json({ error: `refused ${source}` }, { status: 400 }));
+
+        const error: Error = await cmdIndex({ repo }).then(() => expect.unreachable(), (e) => e);
+
+        expect(error.message).toContain("Ingest failed: 400");
+        expectNoCredentials(error.message);
+        expectNoCredentials(output);
+      });
     });
   });
 });

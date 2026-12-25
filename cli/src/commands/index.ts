@@ -7,6 +7,7 @@ import { logger } from "../lib/logger.js";
 import {
   addIngestResult,
   finishIngest,
+  removeUrlCredentials,
   run,
   listFiles,
   isTextLike,
@@ -34,7 +35,6 @@ interface IndexOptions {
 }
 
 export async function cmdIndex(options: IndexOptions): Promise<void> {
-  const repoUrl = options.repo;
   const api = options.api || "http://localhost:8080";
   const token = options.token;
   const collection = options.collection || "docs";
@@ -42,7 +42,6 @@ export async function cmdIndex(options: IndexOptions): Promise<void> {
   const maxFiles = Number(options.maxFiles || 4000);
   const maxBytes = Number(options.maxBytes || 500_000);
   const keep = Boolean(options.keep);
-  const repoId = String(options.repoId || repoUrl);
   const enrich = options.enrich !== false; // default true
   const overwrite = options.overwrite === true;
   const docType = options.docType;
@@ -50,10 +49,14 @@ export async function cmdIndex(options: IndexOptions): Promise<void> {
   const includePrefix = options.include;
   const excludePrefix = options.exclude;
 
-  if (!repoUrl) {
+  if (!options.repo) {
     logger.error("Error: --repo is required");
     process.exit(2);
   }
+
+  // Only git clone receives options.repo, which can contain credentials
+  const repoUrl = removeUrlCredentials(options.repo);
+  const repoId = String(options.repoId || repoUrl);
 
   // Validate numeric options
   if (!isFinite(maxFiles) || maxFiles <= 0) {
@@ -72,7 +75,7 @@ export async function cmdIndex(options: IndexOptions): Promise<void> {
   try {
     const cloneArgs = ["clone", "--depth", "1"];
     if (branch) cloneArgs.push("--branch", String(branch));
-    cloneArgs.push(String(repoUrl), repoDir);
+    cloneArgs.push(options.repo, repoDir);
 
     logger.info(`[rag-index] Cloning ${repoUrl} ...`);
     await run("git", cloneArgs);

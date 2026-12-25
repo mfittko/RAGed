@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
 import sharp from "sharp";
 import { logger } from "./logger.js";
 import type { IngestResponse } from "./types.js";
@@ -180,11 +181,19 @@ export function finishIngest({ created, updated, unchanged, failed }: IngestTota
   }
 }
 
+/** Removes the user name and the password from each http and https URL in a text. */
+export function removeUrlCredentials(text: string): string {
+  return text.replace(/(https?:\/\/)[^/?#\s]*@/gi, "$1");
+}
+
 export function run(cmd: string, args: string[], cwd?: string): Promise<void> {
   return new Promise((resolve, reject) => {
-    const p = spawn(cmd, args, { stdio: "inherit", cwd });
-    p.on("exit", (code) => (code === 0 ? resolve() : reject(new Error(`${cmd} exited ${code}`))));
-    p.on("error", reject);
+    const p = spawn(cmd, args, { stdio: ["inherit", "inherit", "pipe"], cwd });
+    // The original error holds the arguments, which can contain credentials
+    p.on("error", (err) => reject(new Error(err.message)));
+    // "exit" can fire before the last stderr line is read
+    p.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`${cmd} exited ${code}`))));
+    createInterface({ input: p.stderr }).on("line", (line) => logger.error(removeUrlCredentials(line)));
   });
 }
 
