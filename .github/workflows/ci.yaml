@@ -229,7 +229,11 @@ jobs:
       - name: Scan the pull request commits for secrets
         shell: bash
         run: |
-          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1 \
+          # gitleaks reads these files from the scanned path, and a pull request must not configure its own scan.
+          rm -f .gitleaks.toml .gitleaksignore
+          # The empty tree as attribute source stops a .gitattributes file from hiding a diff.
+          docker run --rm -e GIT_ATTR_SOURCE=4b825dc642cb6eb9a060e54bf8d69288fbee4904 \
+            -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1 \
             git --no-color --redact=100 --verbose --log-opts="HEAD^1..HEAD^2" /repo 2>&1 | tee "$RUNNER_TEMP/gitleaks.log"
           # gitleaks exits 0 when its internal git log fails, so an ERR line must fail the step.
           if grep -qE '^[^ ]+ ERR ' "$RUNNER_TEMP/gitleaks.log"; then
