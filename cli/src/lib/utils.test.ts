@@ -1,8 +1,6 @@
 import { describe, it, expect } from "vitest";
 import fs from "node:fs/promises";
 import {
-  normalizePathForId,
-  deriveIngestSource,
   detectDocType,
   extToLang,
   isTextLike,
@@ -30,38 +28,6 @@ describe("utils", () => {
       expect(SUPPORTED_INGEST_EXTS.has(".pdf")).toBe(true);
       expect(SUPPORTED_INGEST_EXTS.has(".png")).toBe(true);
       expect(SUPPORTED_INGEST_EXTS.has(".unknown")).toBe(false);
-    });
-  });
-
-  describe("normalizePathForId", () => {
-    it("should replace forward slashes with colons", () => {
-      expect(normalizePathForId("path/to/file.txt")).toBe("path:to:file.txt");
-    });
-
-    it("should replace backslashes with colons", () => {
-      expect(normalizePathForId("path\\to\\file.txt")).toBe("path:to:file.txt");
-    });
-
-    it("should handle mixed slashes", () => {
-      expect(normalizePathForId("path/to\\file.txt")).toBe("path:to:file.txt");
-    });
-
-    it("should handle paths with no slashes", () => {
-      expect(normalizePathForId("file.txt")).toBe("file.txt");
-    });
-  });
-
-  describe("deriveIngestSource", () => {
-    it("uses basename for single-file ingest", () => {
-      expect(deriveIngestSource("tmp/docs/file.pdf", { singleFile: true })).toBe("file.pdf");
-    });
-
-    it("uses relative path for directory ingest", () => {
-      expect(deriveIngestSource("/repo/content/sub/file.md", { rootDir: "/repo/content" })).toBe("sub/file.md");
-    });
-
-    it("falls back to basename when path is outside rootDir", () => {
-      expect(deriveIngestSource("/other/file.md", { rootDir: "/repo/content" })).toBe("file.md");
     });
   });
 

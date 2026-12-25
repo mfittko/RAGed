@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { cmdIngest } from "./ingest.js";
 import * as utils from "../lib/utils.js";
 import * as urlCheck from "../lib/url-check.js";
@@ -289,7 +289,7 @@ describe("ingest command", () => {
     globalThis.fetch = async (_url: string | URL | Request, init?: RequestInit) => {
       const body = JSON.parse(init?.body as string);
       expect(body.items).toHaveLength(1);
-      expect(body.items[0].source).toBe("invoice.pdf");
+      expect(body.items[0].source).toBe(pdfPath);
       expect(body.items[0].docType).toBe("pdf");
       expect(body.items[0].metadata.rootDir).toBe(tempDir.replace(/\\/g, "/"));
       expect(body.items[0].metadata.relativePath).toBe("invoice.pdf");
@@ -327,7 +327,7 @@ describe("ingest command", () => {
       fetchCalls += 1;
       const body = JSON.parse(init?.body as string);
       expect(body.items).toHaveLength(1);
-      expect(body.items[0].source).toBe("c.pdf");
+      expect(body.items[0].source).toBe(pdfPath);
       expect(body.items[0].docType).toBe("pdf");
 
       return new Response(JSON.stringify({ upserted: 1, errors: [] }), {
@@ -380,9 +380,9 @@ describe("ingest command", () => {
     await cmdIngest({ dir: tempDir, docType: "pdf" });
 
     expect(callCount).toBe(3);
-    expect(seenSources[0]).toEqual(["a.pdf", "b.pdf"]);
-    expect(seenSources[1]).toEqual(["a.pdf"]);
-    expect(seenSources[2]).toEqual(["b.pdf"]);
+    expect(seenSources[0]).toEqual([firstPdf, secondPdf]);
+    expect(seenSources[1]).toEqual([firstPdf]);
+    expect(seenSources[2]).toEqual([secondPdf]);
 
     readSpy.mockRestore();
     globalThis.fetch = fetchMock;
@@ -434,7 +434,7 @@ describe("ingest command", () => {
     globalThis.fetch = async (_url: string | URL | Request, init?: RequestInit) => {
       const body = JSON.parse(init?.body as string);
       expect(body.items).toHaveLength(1);
-      expect(body.items[0].source).toBe("keep.pdf");
+      expect(body.items[0].source).toBe(keepPdf);
 
       return new Response(JSON.stringify({ upserted: 1, errors: [] }), {
         status: 200,
@@ -468,7 +468,7 @@ describe("ingest command", () => {
     globalThis.fetch = async (_url: string | URL | Request, init?: RequestInit) => {
       const body = JSON.parse(init?.body as string);
       expect(body.items).toHaveLength(1);
-      expect(body.items[0].source).toBe("keep.pdf");
+      expect(body.items[0].source).toBe(keepPdf);
 
       return new Response(JSON.stringify({ upserted: 1, errors: [] }), {
         status: 200,
@@ -502,7 +502,7 @@ describe("ingest command", () => {
     globalThis.fetch = async (_url: string | URL | Request, init?: RequestInit) => {
       const body = JSON.parse(init?.body as string);
       expect(body.items).toHaveLength(1);
-      expect(body.items[0].source).toBe("keep.pdf");
+      expect(body.items[0].source).toBe(keepPdf);
 
       return new Response(JSON.stringify({ upserted: 1, errors: [] }), {
         status: 200,
@@ -768,6 +768,77 @@ describe("ingest command", () => {
     });
 
     globalThis.fetch = fetchMock;
+  });
+});
+
+describe("ingest command file identity", () => {
+  const originalFetch = globalThis.fetch;
+  const originalCwd = process.cwd();
+  let tempDir: string;
+  let items: Array<{ id?: string; source: string; metadata: { path?: string } }>;
+
+  beforeEach(async () => {
+    vi.restoreAllMocks();
+    // The macOS temp folder is below a symbolic link, and process.cwd() returns the resolved path.
+    tempDir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "raged-identity-test-")));
+    for (const folder of ["a", "b"]) {
+      await fs.mkdir(path.join(tempDir, folder, "docs"), { recursive: true });
+      await fs.writeFile(path.join(tempDir, folder, "docs", "README.md"), folder);
+    }
+
+    items = [];
+    globalThis.fetch = async (_url: string | URL | Request, init?: RequestInit) => {
+      items.push(...JSON.parse(init?.body as string).items);
+      return new Response(JSON.stringify({ upserted: 1, errors: [] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+  });
+
+  afterEach(async () => {
+    process.chdir(originalCwd);
+    globalThis.fetch = originalFetch;
+    await fs.rm(tempDir, { recursive: true, force: true });
+  });
+
+  it("sends different absolute sources and no id for the same typed --file path in two folders", async () => {
+    process.chdir(path.join(tempDir, "a", "docs"));
+    await cmdIngest({ file: "README.md" });
+    process.chdir(path.join(tempDir, "b", "docs"));
+    await cmdIngest({ file: "README.md" });
+
+    expect(items.map((item) => item.source)).toEqual([
+      path.join(tempDir, "a", "docs", "README.md"),
+      path.join(tempDir, "b", "docs", "README.md"),
+    ]);
+    for (const item of items) expect(item).not.toHaveProperty("id");
+  });
+
+  it("sends different absolute sources and no id for the same relative path in two --dir folders", async () => {
+    await cmdIngest({ dir: path.join(tempDir, "a") });
+    await cmdIngest({ dir: path.join(tempDir, "b") });
+
+    expect(items.map((item) => item.source)).toEqual([
+      path.join(tempDir, "a", "docs", "README.md"),
+      path.join(tempDir, "b", "docs", "README.md"),
+    ]);
+    for (const item of items) {
+      expect(item).not.toHaveProperty("id");
+      expect(item.metadata.path).toBe("docs/README.md");
+    }
+  });
+
+  it("sends one source for one file with --file, --dir, and relative or absolute typed paths", async () => {
+    const absoluteFile = path.join(tempDir, "a", "docs", "README.md");
+    process.chdir(tempDir);
+    await cmdIngest({ file: absoluteFile });
+    await cmdIngest({ file: "a/docs/README.md" });
+    await cmdIngest({ file: "./b/../a/docs/README.md" });
+    await cmdIngest({ dir: path.join(tempDir, "a") });
+    await cmdIngest({ dir: "a/docs/" });
+
+    expect(items.map((item) => item.source)).toEqual(Array(5).fill(absoluteFile));
   });
 });
 

@@ -146,6 +146,12 @@ node dist/index.js ingest --dir <path> [options]
 - **Images**: `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp` — base64-encoded with EXIF metadata
 - **Slack exports**: JSON files in Slack export format
 
+**File identity:**
+- With `--file` and with `--dir`, `source` is the absolute path of the file. It identifies the document in its collection. See [Document identity](09-api-reference.md#post-ingest).
+- A moved folder or another checkout creates new documents. The old documents stay.
+- `query --pathPrefix` uses the path relative to the `--dir` folder. Files ingested with `--file` have no such path.
+- `enrich --filter` also searches `source`, so it matches the names of parent folders. With `--clear`, such a match removes queued tasks.
+
 ### enrich
 
 Trigger and monitor async enrichment tasks.

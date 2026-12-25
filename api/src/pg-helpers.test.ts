@@ -48,6 +48,42 @@ describe("pg-helpers", () => {
       const key = deriveIdentityKey(source);
       expect(key).toBeDefined();
     });
+
+    it.each([
+      ["query", "https://example.com/page?id=1", "https://example.com/page?id=2"],
+      ["tracking parameter", "https://example.com/page", "https://example.com/page?utm_source=x"],
+      ["fragment", "https://github.com/org/repo#src/a.ts", "https://github.com/org/repo#src/b.ts"],
+      ["scheme", "http://example.com/page", "https://example.com/page"],
+      ["host", "https://a.example.com/page", "https://b.example.com/page"],
+      ["gsheet query", "gsheet://sheet/tab?gid=1", "gsheet://sheet/tab?gid=2"],
+      ["gsheet fragment", "gsheet://sheet/tab#A1", "gsheet://sheet/tab#B1"],
+      ["gsheet scheme", "gsheet://sheet/tab", "gdoc://sheet/tab"],
+      ["gsheet host", "gsheet://sheet-1/tab", "gsheet://sheet-2/tab"],
+    ])("returns different keys for a different %s", (_part, first, second) => {
+      expect(deriveIdentityKey(first)).not.toBe(deriveIdentityKey(second));
+    });
+
+    it.each([
+      ["host case", "https://EXAMPLE.com/Page?q=A", "https://example.com/Page?q=A"],
+      ["default HTTPS port", "https://example.com:443/page", "https://example.com/page"],
+      ["default HTTP port", "http://example.com:80/page", "http://example.com/page"],
+      ["user name and password", "https://user:secret@example.com/repo.git#a.ts", "https://example.com/repo.git#a.ts"], // secret-scan:allow made-up test credential
+      ["access token as user name", "https://secret@example.com/repo.git", "https://example.com/repo.git"],
+      ["gsheet credentials", "gsheet://user:secret@sheet/tab", "gsheet://sheet/tab"],
+    ])("ignores %s", (_part, source, expected) => {
+      expect(deriveIdentityKey(source)).toBe(expected);
+    });
+
+    it.each([
+      "/Users/me/docs/README.md",
+      "/home/me/a#b.md",
+      "/home/me/a?b.md",
+      "/home/me/100%.md",
+      "/home/me/a%20b.md",
+      "/home/me/a b.md",
+    ])("returns the absolute path %s unchanged", (source) => {
+      expect(deriveIdentityKey(source)).toBe(source);
+    });
   });
 
   describe("translateFilter", () => {

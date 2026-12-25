@@ -331,13 +331,16 @@ export function formatVector(vector: number[]): string {
 }
 
 /**
- * Derives identity_key from source URL/path for idempotent re-ingests
+ * Derives identity_key from source URL/path for idempotent re-ingests.
+ * Query and fragment are part of the key, because they can select content.
  */
 export function deriveIdentityKey(source: string): string {
   try {
     const url = new URL(source);
-    // Use origin + pathname as identity key (strips query params, hash)
-    return `${url.origin}${url.pathname}`;
+    // A new access token must not duplicate a repository, and the key must hold no user name or password.
+    url.username = "";
+    url.password = "";
+    return url.href;
   } catch {
     // Not a URL, use as-is
     return source;

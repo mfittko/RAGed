@@ -963,4 +963,33 @@ describe("API integration tests", () => {
       await app.close();
     });
   });
+
+  it.each([
+    ["/query/download-first", "report.md"],
+    ["/query/fulltext-first", "report.txt"],
+  ])("%s returns 200 and the file name for a folder with characters above U+00FF", async (url, fileName) => {
+    const { getPool } = await import("./db.js");
+    const row = {
+      distance: 0.1,
+      text: "hello world",
+      source: "/home/é/日本/report.md",
+      chunk_index: 0,
+      base_id: "test-base-id",
+      raw_data: Buffer.from("hello world"),
+      raw_key: null,
+      mime_type: "text/markdown",
+    };
+    const pool = { query: vi.fn(async () => ({ rows: [row] })) } as unknown as ReturnType<typeof getPool>;
+    // The query service and the route each call getPool() once.
+    vi.mocked(getPool).mockReturnValueOnce(pool).mockReturnValueOnce(pool);
+
+    const app = buildApp();
+    const res = await app.inject({ method: "POST", url, payload: { query: "hello world" } });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toBe("hello world");
+    expect(res.headers["content-disposition"]).toBe(`attachment; filename="${fileName}"`);
+    expect(res.headers["x-raged-source"]).toBe("/home/é/__/report.md");
+    await app.close();
+  });
 });

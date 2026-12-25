@@ -268,8 +268,11 @@ export async function ingest(
   // Pre-process: partition items into text items and URL items
   const textItems: IngestItem[] = [];
   const urlItems: IngestItem[] = [];
-  
+  // Recorded before the fetch, which fills an empty source from the redirect target.
+  const identityKeys = new Map<IngestItem, string>();
+
   for (const item of request.items) {
+    identityKeys.set(item, deriveIdentityKey(stripNullBytes(item.source || item.url || "")));
     if (item.url && !item.text) {
       urlItems.push(item);
     } else {
@@ -464,7 +467,7 @@ export async function ingest(
 
     processedItems.push({
       baseId: item.id ?? randomUUID(),
-      identityKey: deriveIdentityKey(source),
+      identityKey: identityKeys.get(item)!,
       payloadChecksum: computePayloadChecksum(rawBytes),
       docType,
       tier1Meta,
