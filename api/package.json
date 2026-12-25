@@ -23,7 +23,7 @@
     "turndown": "^7.2.2"
   },
   "devDependencies": {
-    "@types/jsdom": "^27.0.0",
+    "@types/jsdom": "^28.0.3",
     "@types/node": "^20.19.33",
     "@types/pg": "^8.11.10",
     "@types/turndown": "^5.0.6",
@@ -31,8 +31,5 @@
     "tsx": "^4.16.2",
     "typescript": "^5.9.3",
     "vitest": "^4.0.18"
-  },
-  "overrides": {
-    "fast-xml-parser": "5.3.6"
   }
 }
