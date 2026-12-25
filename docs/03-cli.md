@@ -173,6 +173,8 @@ Use exactly one of `--file`, `--dir`, `--url` and `--urls-file`.
 
 The first three counts are the sums of the [response fields](09-api-reference.md#post-ingest) over all requests. If `failed` is above 0, the exit code is 1, also when other documents were stored. Otherwise the exit code is 0.
 
+If a document failed with the reason `ingest_failed` or `no_extractable_text`, both commands print a hint with the next step directly above the final line. Each hint appears once for each run. See [Troubleshooting](06-troubleshooting.md#documents-missing-after-an-ingest).
+
 For both commands, `failed` includes each entry of `errors` in a response. For `ingest`, it also includes:
 
 - Each file that the CLI cannot read

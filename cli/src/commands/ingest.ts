@@ -6,6 +6,7 @@ import { getDefaultApiUrl } from "../lib/env.js";
 import { logger } from "../lib/logger.js";
 import { checkUrls } from "../lib/url-check.js";
 import {
+  addIngestFailure,
   addIngestResult,
   finishIngest,
   listFiles,
@@ -353,8 +354,7 @@ export async function cmdIngest(options: IngestOptions): Promise<void> {
 
       // The API refuses a whole request that contains an empty text
       if (!text.trim()) {
-        logger.error(`✗ Failed to ingest ${filePath} — no_extractable_text`);
-        totals.failed += 1;
+        addIngestFailure(totals, filePath, "no_extractable_text");
         continue;
       }
 

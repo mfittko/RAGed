@@ -159,20 +159,37 @@ export interface IngestTotals {
   updated: number;
   unchanged: number;
   failed: number;
+  reasons?: Set<string>;
+}
+
+const FAILURE_HINTS = {
+  ingest_failed: "Read the API log for the original error, correct the cause and run the command again.",
+  no_extractable_text:
+    "raged found no text layer and has no text recognition. Run OCR on scanned documents and ingest the results.",
+};
+
+export function addIngestFailure(totals: IngestTotals, document: string, reason: string): void {
+  logger.error(`✗ Failed to ingest ${document} — ${reason}`);
+  totals.failed += 1;
+  // The API can add a detail after a colon, such as the content type
+  (totals.reasons ??= new Set()).add(reason.split(":", 1)[0]);
 }
 
 export function addIngestResult(totals: IngestTotals, result: IngestResponse): void {
-  const errors = result.errors ?? [];
-  for (const err of errors) {
-    logger.error(`✗ Failed to ingest ${err.url} — ${err.reason}`);
+  for (const err of result.errors ?? []) {
+    addIngestFailure(totals, err.url, err.reason);
   }
   totals.created += result.created;
   totals.updated += result.updated;
   totals.unchanged += result.unchanged;
-  totals.failed += errors.length;
 }
 
-export function finishIngest({ created, updated, unchanged, failed }: IngestTotals): void {
+export function finishIngest({ created, updated, unchanged, failed, reasons }: IngestTotals): void {
+  for (const [reason, hint] of Object.entries(FAILURE_HINTS)) {
+    if (reasons?.has(reason)) {
+      logger.error(`${reason}: ${hint}`);
+    }
+  }
   logger.info(`[rag-index] Done. created=${created} updated=${updated} unchanged=${unchanged} failed=${failed}`);
   if (failed > 0) {
     // process.exit() can cut off output that is still pending on a pipe

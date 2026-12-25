@@ -8,6 +8,11 @@ import * as urlCheck from "../lib/url-check.js";
 import * as utils from "../lib/utils.js";
 import { cmdIngest } from "./ingest.js";
 
+const INGEST_FAILED_HINT =
+  "ingest_failed: Read the API log for the original error, correct the cause and run the command again.";
+const NO_TEXT_HINT =
+  "no_extractable_text: raged found no text layer and has no text recognition. Run OCR on scanned documents and ingest the results.";
+
 function stored(counts: Record<string, unknown>): Response {
   return Response.json({ ok: true, upserted: 1, created: 0, updated: 0, unchanged: 0, ...counts });
 }
@@ -109,6 +114,64 @@ describe("ingest command result", () => {
     expect(output).toContain("second — ingest_failed");
     expect(output).toContain("third — timeout");
     expect(output).toContain("[rag-index] Done. created=11 updated=22 unchanged=33 failed=3\n");
+  });
+
+  it("tells the user to read the API log and run the command again after ingest_failed", async () => {
+    respond = () => stored({ errors: [{ url: "first", reason: "ingest_failed" }] });
+
+    expect(await exitCodeOf({ url: "https://example.com/1" })).toBe(1);
+
+    expect(output).toContain(`first — ingest_failed\n${INGEST_FAILED_HINT}\n[rag-index] Done.`);
+    expect(output).not.toContain(NO_TEXT_HINT);
+  });
+
+  it("says that raged has no text recognition after a PDF without text", async () => {
+    const file = fileURLToPath(new URL("../lib/fixtures/no-text.pdf", import.meta.url));
+
+    expect(await exitCodeOf({ file })).toBe(1);
+
+    expect(output).toContain(`${file} — no_extractable_text\n${NO_TEXT_HINT}\n[rag-index] Done.`);
+    expect(output).not.toContain(INGEST_FAILED_HINT);
+  });
+
+  it("gives the same hint for a URL whose reason includes the content type", async () => {
+    respond = () => stored({ errors: [{ url: "first", reason: "no_extractable_text: application/pdf" }] });
+
+    expect(await exitCodeOf({ url: "https://example.com/1" })).toBe(1);
+
+    expect(output).toContain(`first — no_extractable_text: application/pdf\n${NO_TEXT_HINT}\n[rag-index] Done.`);
+  });
+
+  it("prints each hint once, directly above the final line, after failures in two batches", async () => {
+    const { urlsFile } = await writeUrlsFile(4);
+    respond = () =>
+      stored({
+        errors: [
+          { url: "scan", reason: "no_extractable_text: application/pdf" },
+          { url: "broken", reason: "ingest_failed" },
+        ],
+      });
+
+    expect(await exitCodeOf({ urlsFile, batchSize: "2" })).toBe(1);
+
+    expect(requests.map((items) => items.length)).toEqual([2, 2]);
+    expect(output.split(INGEST_FAILED_HINT)).toHaveLength(2);
+    expect(output.split(NO_TEXT_HINT)).toHaveLength(2);
+    expect(output.trimEnd().split("\n").slice(-3)).toEqual([
+      INGEST_FAILED_HINT,
+      NO_TEXT_HINT,
+      "[rag-index] Done. created=0 updated=0 unchanged=0 failed=4",
+    ]);
+  });
+
+  it("prints no hint if the only failure has another reason", async () => {
+    respond = () => stored({ errors: [{ url: "first", reason: "timeout" }] });
+
+    expect(await exitCodeOf({ url: "https://example.com/1" })).toBe(1);
+
+    expect(output).toContain("first — timeout\n[rag-index] Done.");
+    expect(output).not.toContain(INGEST_FAILED_HINT);
+    expect(output).not.toContain(NO_TEXT_HINT);
   });
 
   it("exits with code 1 if one file cannot be read and another one is stored", async () => {
