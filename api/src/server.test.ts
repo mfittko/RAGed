@@ -356,6 +356,17 @@ describe("API integration tests", () => {
     });
   });
 
+  it("limits to 100 requests per minute when RATE_LIMIT_MAX is not set", async () => {
+    vi.stubEnv("RATE_LIMIT_MAX", undefined);
+    const app = buildApp();
+    vi.unstubAllEnvs();
+
+    const res = await app.inject({ method: "GET", url: "/collections" });
+
+    expect(res.headers["x-ratelimit-limit"]).toBe("100");
+    await app.close();
+  });
+
   describe("rate limiting with RATE_LIMIT_MAX=2", () => {
     beforeEach(() => {
       vi.stubEnv("RATE_LIMIT_MAX", "2");

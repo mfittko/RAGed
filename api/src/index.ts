@@ -34,6 +34,10 @@ function validateEmbeddingDimensionCompatibility(embedProvider: "ollama" | "open
 export function validateConfig(): string[] {
   const errors: string[] = [];
   const embedProvider = (process.env.EMBED_PROVIDER || "ollama").trim().toLowerCase();
+  const rateLimitMax = process.env.RATE_LIMIT_MAX;
+  if (rateLimitMax && !/^[1-9]\d*$/.test(rateLimitMax)) {
+    errors.push(`RATE_LIMIT_MAX must be a positive whole number (got "${rateLimitMax}"). Set a value such as 1000, or unset the variable.`);
+  }
 
   // DATABASE_URL is required (unless ALLOW_DEV_DB is set for local dev fallback)
   if (!process.env.DATABASE_URL && process.env.ALLOW_DEV_DB !== "true") {
