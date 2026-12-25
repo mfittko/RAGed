@@ -145,7 +145,8 @@ The status is `200` and `ok` is `true` also when some or all documents fail. Che
 |--------|-------|
 | `ingest_failed` | The API could not embed or store the document. A new document is not stored, and an existing document stays unchanged. The server log contains the original error |
 | `no_extractable_text: <type>` | The fetched content has no text, for example a scanned PDF |
-| `missing_text: <detail>` | The text contains only null bytes or white space |
+| `missing_text: <detail>` | The text contains only null bytes, or only null bytes and white space. Text of only white space fails the schema validation with status `400` |
+| `invalid_metadata: <detail>` | The API cannot process the `metadata` of the item, for example because it is nested deeper than 64 levels |
 
 For the reasons of a failed fetch, see [URL Ingestion Failures](06-troubleshooting.md#url-ingestion-failures).
 

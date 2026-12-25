@@ -223,7 +223,8 @@ Check `errors` in the response, or the last line of `raged ingest` and `raged in
 |--------|-------|-----|
 | `ingest_failed` | The API could not embed or store the document, for example because another document has the same `id` or the embedding service is down | Find the original error in the API log, for example with `docker compose logs api`. Correct the cause and ingest the document again |
 | `no_extractable_text` | The file or the fetched page has no text, for example a scanned PDF | Run OCR on the document and ingest the result |
-| `missing_text` | The sent text contains only null bytes or white space | Send the text of the document |
+| `missing_text` | The sent text contains only null bytes, or only null bytes and white space | Send the text of the document |
+| `invalid_metadata` | The API cannot process the `metadata` of the item, for example because it is nested deeper than 64 levels | Reduce the nesting of `metadata` and ingest the document again |
 
 For the reasons of a failed fetch, see [URL Ingestion Failures](#url-ingestion-failures).
 
