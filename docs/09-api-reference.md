@@ -93,13 +93,13 @@ Every query parameter is part of the identity, including tracking parameters. Tw
 
 #### Update of a stored document
 
-The API compares the checksum of the sent content with the checksum of the stored document:
+The API compares the checksum of the item with the checksum of the stored document. If the item has a non-empty `rawData`, the checksum covers `rawData`. Otherwise it covers `text`. For an item that the API fetches from a `url`, `rawData` is the fetched response body.
 
 - If the checksum differs, the API replaces the text, the metadata and all chunks. The document keeps its `id`.
 - If the checksum is the same, the API writes nothing. This also applies if only the metadata differs.
 - With `"overwrite": true`, the API also writes unchanged documents again.
 
-Each update removes the enrichment data of the document: the summaries, the tier 2 and tier 3 metadata and the entity mentions. This includes unchanged documents that `overwrite` writes again. The data returns only after enrichment runs again. If a request with enrichment fails after it updated some documents, use [`POST /enrichment/enqueue`](#post-enrichmentenqueue) to enqueue their chunks.
+Each update removes the enrichment data of the document: the summaries, the tier 2 and tier 3 metadata and the entity mentions. This includes unchanged documents that `overwrite` writes again. The data returns only after enrichment runs again. If a request with enrichment fails after it stored some documents, use [`POST /enrichment/enqueue`](#post-enrichmentenqueue) to enqueue their chunks.
 
 **Response (example):**
 ```json
