@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { embed } from "./embeddings.js";
 
 const originalFetch = globalThis.fetch;
+const VECTOR: number[] = Array(768).fill(0.1);
 
 describe("embed", () => {
   let fetchMock: ReturnType<typeof vi.fn>;
@@ -58,15 +59,12 @@ describe("embed", () => {
   it("returns embedding vectors for each input text", async () => {
     fetchMock.mockResolvedValue({
       ok: true,
-      json: async () => ({ embedding: [0.1, 0.2, 0.3] }),
+      json: async () => ({ embedding: VECTOR }),
     });
 
     const result = await embed(["hello", "world"]);
 
-    expect(result).toEqual([
-      [0.1, 0.2, 0.3],
-      [0.1, 0.2, 0.3],
-    ]);
+    expect(result).toEqual([VECTOR, VECTOR]);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
@@ -83,7 +81,7 @@ describe("embed", () => {
   it("sends correct request body to Ollama API", async () => {
     fetchMock.mockResolvedValue({
       ok: true,
-      json: async () => ({ embedding: [0.1] }),
+      json: async () => ({ embedding: VECTOR }),
     });
 
     await embed(["test input"]);
@@ -117,7 +115,7 @@ describe("embed", () => {
       currentConcurrent--;
       return {
         ok: true,
-        json: async () => ({ embedding: [0.1] }),
+        json: async () => ({ embedding: VECTOR }),
       };
     });
 
@@ -132,7 +130,7 @@ describe("embed", () => {
   it("processes texts with custom concurrency", async () => {
     fetchMock.mockResolvedValue({
       ok: true,
-      json: async () => ({ embedding: [0.1] }),
+      json: async () => ({ embedding: VECTOR }),
     });
 
     const texts = Array.from({ length: 5 }, (_, i) => `text-${i}`);
@@ -159,7 +157,7 @@ describe("embed", () => {
         process.env.EMBED_PROVIDER = "openai";
         return {
           ok: true,
-          json: async () => ({ embedding: [0.1] }),
+          json: async () => ({ embedding: VECTOR }),
         };
       }
       return {
@@ -170,7 +168,7 @@ describe("embed", () => {
 
     const result = await embed(["one", "two"], 1);
 
-    expect(result).toEqual([[0.1], [0.1]]);
+    expect(result).toEqual([VECTOR, VECTOR]);
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(fetchMock).toHaveBeenNthCalledWith(
       1,
@@ -190,12 +188,12 @@ describe("embed", () => {
 
     fetchMock.mockResolvedValue({
       ok: true,
-      json: async () => ({ data: [{ embedding: [0.9, 0.8, 0.7] }] }),
+      json: async () => ({ data: [{ embedding: VECTOR }] }),
     });
 
     const result = await embed(["hello"]);
 
-    expect(result).toEqual([[0.9, 0.8, 0.7]]);
+    expect(result).toEqual([VECTOR]);
     expect(fetchMock).toHaveBeenCalledWith(
       "https://api.openai.com/v1/embeddings",
       expect.objectContaining({
@@ -204,8 +202,32 @@ describe("embed", () => {
           "content-type": "application/json",
           authorization: "Bearer test-key",
         }),
-        body: JSON.stringify({ model: "text-embedding-3-small", input: "hello" }),
+        body: JSON.stringify({ model: "text-embedding-3-small", input: "hello", dimensions: 768 }),
       }),
+    );
+  });
+
+  it("rejects an Ollama vector of another length", async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({ embedding: Array(1024).fill(0.1) }),
+    });
+
+    await expect(embed(["hello"])).rejects.toThrow(
+      "Embedding model nomic-embed-text returned 1024 dimensions, expected 768",
+    );
+  });
+
+  it("rejects an OpenAI vector of another length", async () => {
+    process.env.EMBED_PROVIDER = "openai";
+    process.env.OPENAI_API_KEY = "test-key";
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({ data: [{ embedding: Array(1536).fill(0.1) }] }),
+    });
+
+    await expect(embed(["hello"])).rejects.toThrow(
+      "Embedding model text-embedding-3-small returned 1536 dimensions, expected 768",
     );
   });
 
