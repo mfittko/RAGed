@@ -356,6 +356,45 @@ describe("API integration tests", () => {
     });
   });
 
+  describe("rate limiting with RATE_LIMIT_MAX=2", () => {
+    beforeEach(() => {
+      vi.stubEnv("RATE_LIMIT_MAX", "2");
+    });
+
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    async function statusesOfThreeRequests(
+      request: { method: "GET" | "POST"; url: string; payload?: Record<string, unknown> },
+    ): Promise<number[]> {
+      const app = buildApp();
+      const statuses: number[] = [];
+      for (let i = 0; i < 3; i++) {
+        statuses.push((await app.inject(request)).statusCode);
+      }
+      await app.close();
+      return statuses;
+    }
+
+    it("refuses the third GET /collections request with 429", async () => {
+      expect(await statusesOfThreeRequests({ method: "GET", url: "/collections" })).toEqual([200, 200, 429]);
+    });
+
+    it("never limits GET /healthz", async () => {
+      expect(await statusesOfThreeRequests({ method: "GET", url: "/healthz" })).toEqual([200, 200, 200]);
+    });
+
+    it.each([
+      { url: "/internal/tasks/claim", payload: {} },
+      { url: "/internal/tasks/task-1/result", payload: { chunkId: "doc:0", collection: "docs" } },
+      { url: "/internal/tasks/task-1/fail", payload: { error: "boom" } },
+      { url: "/internal/tasks/recover-stale", payload: undefined },
+    ])("never limits POST $url", async ({ url, payload }) => {
+      expect(await statusesOfThreeRequests({ method: "POST", url, payload })).not.toContain(429);
+    });
+  });
+
   describe("enrichment endpoints", () => {
     it("GET /enrichment/status/:baseId returns status", async () => {
       const { getPool } = await import("./db.js");
