@@ -10,6 +10,33 @@ refinement:
 workflow:
   requireRetrospective: false
   requireDraftFirst: true
+  # Replaces the dev-loops default list: the 17 defaults first, then the labels of this backlog.
+  labelAllowlist:
+    - "prio:0"
+    - "prio:1"
+    - "prio:2"
+    - "prio:3"
+    - "gate:full"
+    - bug
+    - enhancement
+    - documentation
+    - workflow
+    - v2-input
+    - "deslag:superseded"
+    - "deslag:rescope"
+    - "refine:discuss"
+    - "rfc:draft"
+    - "rfc:proposed"
+    - "rfc:submitted"
+    - "rfc:approved"
+    - chore
+    - security
+    - database
+    - testing
+    - ops
+    - quality
+    - chat
+    - extension
 
 tracker:
   board:
