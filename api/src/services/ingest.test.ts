@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { ingest } from "./ingest.js";
 import type { IngestRequest } from "./ingest.js";
 import { getPool } from "../db.js";
+import { extractContentAsync } from "./url-extract.js";
+import { fetchUrls } from "./url-fetch.js";
 
 // Mock the db module to avoid Postgres connection in tests
 vi.mock("../db.js", () => ({
@@ -132,6 +134,67 @@ describe("ingest service", () => {
     expect(result.ok).toBe(true);
     expect(result.errors).toBeDefined();
     expect(result.errors!.length).toBeGreaterThan(0);
+  });
+
+  it("stores nothing for sent text of only null bytes and for fetched text of only white space", async () => {
+    const query = vi.fn(async () => ({ rows: [] }));
+    vi.mocked(getPool).mockReturnValueOnce({
+      connect: vi.fn(async () => ({ query, release: vi.fn() })),
+    } as unknown as ReturnType<typeof getPool>);
+    const url = "https://example.com/blank";
+    vi.mocked(fetchUrls).mockResolvedValueOnce({
+      results: new Map([
+        [
+          url,
+          {
+            url,
+            resolvedUrl: url,
+            contentType: "text/plain",
+            status: 200,
+            body: Buffer.from(" \n\t"),
+            fetchedAt: "2026-01-01T00:00:00Z",
+          },
+        ],
+      ]),
+      errors: [],
+    });
+    vi.mocked(extractContentAsync).mockResolvedValueOnce({
+      text: " \n\t",
+      strategy: "passthrough",
+      contentType: "text/plain",
+    });
+
+    const result = await ingest({ overwrite: true, items: [{ text: "\u0000\u0000", source: "null.txt" }, { url }] });
+
+    expect(result).toEqual({
+      ok: true,
+      upserted: 0,
+      created: 0,
+      updated: 0,
+      unchanged: 0,
+      errors: [
+        { url, status: 200, reason: "no_extractable_text: text/plain" },
+        { url: "null.txt", status: null, reason: "missing_text: item has no text content" },
+      ],
+    });
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it("fails the request if the rollback of a failed document fails", async () => {
+    const query = vi.fn(async (sql: string) => {
+      if (sql.includes("INSERT INTO documents")) throw new Error("insert failed");
+      if (sql === "ROLLBACK") throw new Error("connection lost");
+      return { rows: [] };
+    });
+    const release = vi.fn();
+    vi.mocked(getPool).mockReturnValueOnce({
+      connect: vi.fn(async () => ({ query, release })),
+    } as unknown as ReturnType<typeof getPool>);
+    vi.spyOn(console, "error").mockImplementationOnce(() => {});
+
+    await expect(ingest({ items: [{ text: "hello", source: "test.txt" }] })).rejects.toThrow("connection lost");
+
+    expect(release).toHaveBeenCalledOnce();
   });
 
   it("reports errors for items with missing source", async () => {

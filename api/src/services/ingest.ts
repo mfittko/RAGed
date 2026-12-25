@@ -265,6 +265,7 @@ export async function ingest(
 
   // Process items in batches to limit memory consumption
   const EMBED_BATCH_SIZE = 500;
+  const TASK_BATCH_SIZE = 100;
   const now = new Date().toISOString();
   
   // Pre-process: partition items into text items and URL items
@@ -334,7 +335,7 @@ export async function ingest(
           continue;
         }
 
-        if (!extraction.text) {
+        if (!extraction.text?.trim()) {
           fetchErrors.push({
             url: item.url!,
             status: fetchResult.status,
@@ -404,7 +405,8 @@ export async function ingest(
   
   const processedItems: ProcessedItem[] = [];
   for (const item of textItems) {
-    if (!item.text) {
+    const sanitizedText = stripNullBytes(item.text ?? "");
+    if (!sanitizedText.trim()) {
       // Report missing text as error instead of silently dropping
       fetchErrors.push({
         url: item.url || item.source || "(unknown)",
@@ -428,7 +430,6 @@ export async function ingest(
       continue;
     }
 
-    const sanitizedText = stripNullBytes(item.text);
     const source = stripNullBytes(item.source);
     const itemUrl = item.url ? stripNullBytes(item.url) : undefined;
     const docType = detectDocType(item);
@@ -491,7 +492,7 @@ export async function ingest(
   let createdCount = 0;
   let updatedCount = 0;
   let unchangedCount = 0;
-  const enrichmentTasks: EnrichmentTask[] = [];
+  let enqueuedCount = 0;
   const docTypeCounts: Record<string, number> = {};
 
   // Upsert documents and chunks in transactions
@@ -628,29 +629,28 @@ export async function ingest(
             ) VALUES ${chunkRows.join(", ")}`,
             chunkValues
           );
-
-          totalUpserted += batchChunks.length;
         }
 
-        // Build enrichment tasks if enabled
+        // In the same transaction, so that a stored pending chunk always has a task
         if (shouldEnrich) {
-          docTypeCounts[procItem.docType] = (docTypeCounts[procItem.docType] || 0) + procItem.chunks.length;
-
-          for (let chunkIndex = 0; chunkIndex < procItem.chunks.length; chunkIndex++) {
-            enrichmentTasks.push({
-              taskId: randomUUID(),
-              chunkId: `${persistedBaseId}:${chunkIndex}`,
-              collection: col,
-              docType: procItem.docType,
-              baseId: persistedBaseId,
-              chunkIndex,
-              totalChunks: procItem.chunks.length,
-              text: procItem.chunks[chunkIndex],
-              source: procItem.source,
-              tier1Meta: procItem.tier1Meta,
-              attempt: 1,
-              enqueuedAt: now,
-            });
+          for (let batchStart = 0; batchStart < procItem.chunks.length; batchStart += TASK_BATCH_SIZE) {
+            const tasks = procItem.chunks
+              .slice(batchStart, batchStart + TASK_BATCH_SIZE)
+              .map((text, i): EnrichmentTask => ({
+                taskId: randomUUID(),
+                chunkId: `${persistedBaseId}:${batchStart + i}`,
+                collection: col,
+                docType: procItem.docType,
+                baseId: persistedBaseId,
+                chunkIndex: batchStart + i,
+                totalChunks: procItem.chunks.length,
+                text,
+                source: procItem.source,
+                tier1Meta: procItem.tier1Meta,
+                attempt: 1,
+                enqueuedAt: now,
+              }));
+            await enqueueEnrichmentBatch(tasks, client);
           }
         }
 
@@ -672,6 +672,11 @@ export async function ingest(
         }
 
         await client.query("COMMIT");
+        totalUpserted += procItem.chunks.length;
+        if (shouldEnrich) {
+          enqueuedCount += procItem.chunks.length;
+          docTypeCounts[procItem.docType] = (docTypeCounts[procItem.docType] || 0) + procItem.chunks.length;
+        }
         if (created) {
           createdCount++;
         } else {
@@ -679,68 +684,39 @@ export async function ingest(
         }
         existingChecksumsByIdentity.set(procItem.identityKey, procItem.payloadChecksum);
       } catch (error) {
+        // The response hides the original error from clients, so the log is its only record
+        console.error("[ingest] document failed:", error);
         await client.query("ROLLBACK");
-        throw error;
+        fetchErrors.push({
+          url: procItem.itemUrl || procItem.source,
+          status: null,
+          reason: "ingest_failed",
+        });
       }
     }
   } finally {
     client.release();
   }
 
-  // Enqueue enrichment tasks in batches
-  if (shouldEnrich && enrichmentTasks.length > 0) {
-    const TASK_BATCH_SIZE = 100;
-    const client = await pool.connect();
-    try {
-      for (let i = 0; i < enrichmentTasks.length; i += TASK_BATCH_SIZE) {
-        const batch = enrichmentTasks.slice(i, i + TASK_BATCH_SIZE);
-        await enqueueEnrichmentBatch(batch, client);
-      }
-    } catch (error) {
-      // Re-throw the error after ensuring proper cleanup in finally
-      throw error;
-    } finally {
-      client.release();
-    }
-
-    const result: IngestResult = {
-      ok: true,
-      upserted: totalUpserted,
-      created: createdCount,
-      updated: updatedCount,
-      unchanged: unchangedCount,
-      enrichment: {
-        enqueued: enrichmentTasks.length,
-        docTypes: docTypeCounts,
-      },
-    };
-    
-    if (fetchedCount > 0) {
-      result.fetched = fetchedCount;
-    }
-    
-    if (fetchErrors.length > 0) {
-      result.errors = fetchErrors;
-    }
-    
-    return result;
-  }
-
-  const result: IngestResult = { 
-    ok: true, 
+  const result: IngestResult = {
+    ok: true,
     upserted: totalUpserted,
     created: createdCount,
     updated: updatedCount,
     unchanged: unchangedCount,
   };
-  
+
+  if (enqueuedCount > 0) {
+    result.enrichment = { enqueued: enqueuedCount, docTypes: docTypeCounts };
+  }
+
   if (fetchedCount > 0) {
     result.fetched = fetchedCount;
   }
-  
+
   if (fetchErrors.length > 0) {
     result.errors = fetchErrors;
   }
-  
+
   return result;
 }

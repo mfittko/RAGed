@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { describe, it, expect, vi } from "vitest";
 import { extractContent, extractContentAsync } from "./url-extract.js";
 
@@ -156,6 +157,14 @@ describe("Content extraction service", () => {
       expect(result.strategy).toBe("pdf-parse");
       expect(result.contentType).toBe("application/pdf");
       expect(result.text).toBeNull(); // Should fail gracefully
+    });
+
+    it("returns the text of both PDF pages without page markers", async () => {
+      const pdf = await readFile(new URL("./fixtures/two-pages.pdf", import.meta.url));
+
+      const result = await extractContentAsync(pdf, "application/pdf");
+
+      expect(result.text?.trim()).toBe("First page\n\nSecond page");
     });
   });
 
