@@ -979,9 +979,9 @@ describe("API integration tests", () => {
       raw_key: null,
       mime_type: "text/markdown",
     };
-    const pool = { query: vi.fn(async () => ({ rows: [row] })) };
+    const pool = { query: vi.fn(async () => ({ rows: [row] })) } as unknown as ReturnType<typeof getPool>;
     // The query service and the route each call getPool() once.
-    (getPool as any).mockReturnValueOnce(pool).mockReturnValueOnce(pool);
+    vi.mocked(getPool).mockReturnValueOnce(pool).mockReturnValueOnce(pool);
 
     const app = buildApp();
     const res = await app.inject({ method: "POST", url, payload: { query: "hello world" } });
