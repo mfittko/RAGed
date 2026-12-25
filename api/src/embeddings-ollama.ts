@@ -1,4 +1,4 @@
-const OLLAMA_EMBED_MODEL = process.env.EMBED_MODEL || "nomic-embed-text";
+export const OLLAMA_EMBED_MODEL = process.env.EMBED_MODEL || "nomic-embed-text";
 
 function getOllamaUrl(): string {
   const ollamaUrl = process.env.OLLAMA_URL;

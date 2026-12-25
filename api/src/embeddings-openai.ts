@@ -1,4 +1,6 @@
-const OPENAI_EMBEDDING_MODEL = process.env.OPENAI_EMBEDDING_MODEL || "text-embedding-3-small";
+export const OPENAI_EMBEDDING_MODEL = process.env.OPENAI_EMBEDDING_MODEL || "text-embedding-3-small";
+// Must match chunks.embedding vector(768) in migrations/001_initial.sql.
+export const EMBEDDING_DIMENSIONS = 768;
 
 function getOpenAiApiKey(): string {
   const apiKey = process.env.OPENAI_API_KEY;
@@ -34,7 +36,7 @@ export async function embedWithOpenAi(text: string): Promise<number[]> {
       "content-type": "application/json",
       authorization: `Bearer ${apiKey}`,
     },
-    body: JSON.stringify({ model: OPENAI_EMBEDDING_MODEL, input: text }),
+    body: JSON.stringify({ model: OPENAI_EMBEDDING_MODEL, input: text, dimensions: EMBEDDING_DIMENSIONS }),
   });
 
   if (!res.ok) {

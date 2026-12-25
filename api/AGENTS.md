@@ -52,7 +52,10 @@ All configuration is via environment variables. Document every env var in this f
 |----------|---------|-------------|
 | `DATABASE_URL` | `postgresql://raged:raged@postgres:5432/raged` | Postgres connection URL |
 | `OLLAMA_URL` | `http://ollama:11434` | Ollama server URL |
-| `EMBED_MODEL` | `nomic-embed-text` | Ollama embedding model |
+| `EMBED_PROVIDER` | `ollama` | Embedding provider: `ollama` or `openai` |
+| `EMBED_MODEL` | `nomic-embed-text` | Ollama embedding model (must return 768 dimensions) |
+| `OPENAI_API_KEY` | _(empty)_ | OpenAI API key (required when `EMBED_PROVIDER=openai`) |
+| `OPENAI_BASE_URL` | `https://api.openai.com/v1` | OpenAI-compatible API base URL (empty = default) |
 | `PORT` | `8080` | API listen port |
 | `BODY_LIMIT_BYTES` | `10485760` | Maximum request body size in bytes (default 10MB) |
 | `RAGED_API_TOKEN` | _(empty)_ | Bearer token for auth (empty = auth disabled) |

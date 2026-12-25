@@ -62,7 +62,10 @@ services:
     environment:
       DATABASE_URL: "${COMPOSE_DATABASE_URL:-postgresql://raged:raged@postgres:5432/raged}"
       OLLAMA_URL: "http://ollama:11434"
+      EMBED_PROVIDER: "${EMBED_PROVIDER:-ollama}"
       EMBED_MODEL: "nomic-embed-text"
+      OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
+      OPENAI_BASE_URL: "${OPENAI_BASE_URL:-}"
       PORT: "8080"
       RAGED_API_TOKEN: ""  # set to enable auth
       ENRICHMENT_ENABLED: "${ENRICHMENT_ENABLED:-false}"

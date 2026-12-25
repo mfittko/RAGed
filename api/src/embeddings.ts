@@ -1,5 +1,5 @@
-import { embedWithOllama } from "./embeddings-ollama.js";
-import { embedWithOpenAi } from "./embeddings-openai.js";
+import { OLLAMA_EMBED_MODEL, embedWithOllama } from "./embeddings-ollama.js";
+import { EMBEDDING_DIMENSIONS, OPENAI_EMBEDDING_MODEL, embedWithOpenAi } from "./embeddings-openai.js";
 
 type EmbedProvider = "ollama" | "openai";
 
@@ -12,10 +12,14 @@ function getEmbedProvider(): EmbedProvider {
 }
 
 async function embedOne(text: string, provider: EmbedProvider): Promise<number[]> {
-  if (provider === "openai") {
-    return embedWithOpenAi(text);
+  const vector = provider === "openai" ? await embedWithOpenAi(text) : await embedWithOllama(text);
+  if (vector.length !== EMBEDDING_DIMENSIONS) {
+    const model = provider === "openai" ? OPENAI_EMBEDDING_MODEL : OLLAMA_EMBED_MODEL;
+    throw new Error(
+      `Embedding model ${model} returned ${vector.length} dimensions, expected ${EMBEDDING_DIMENSIONS}. Configure a model that returns ${EMBEDDING_DIMENSIONS} dimensions and restart the API.`,
+    );
   }
-  return embedWithOllama(text);
+  return vector;
 }
 
 export async function embed(texts: string[], concurrency = 10): Promise<number[][]> {
