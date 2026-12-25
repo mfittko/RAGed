@@ -1,4 +1,4 @@
-import Fastify from "fastify";
+import Fastify, { type FastifyInstance } from "fastify";
 import cors from "@fastify/cors";
 import rateLimit from "@fastify/rate-limit";
 import { registerAuth } from "./auth.js";
@@ -71,6 +71,13 @@ export function buildApp() {
 
   registerAuth(app);
 
+  // Registered as a plugin so the rate limiter is loaded before the routes are declared
+  app.register(registerRoutes);
+
+  return app;
+}
+
+async function registerRoutes(app: FastifyInstance): Promise<void> {
   function hasFilterConditions(filter: unknown): boolean {
     if (!filter || typeof filter !== "object" || Array.isArray(filter)) {
       return false;
@@ -326,30 +333,29 @@ export function buildApp() {
   });
 
   // Internal endpoints for worker communication
-  app.post("/internal/tasks/claim", { schema: internalTaskClaimSchema }, async (req, reply) => {
+  // Exempt from rate limiting: idle workers poll above the default limit, and a refused result discards finished work
+  app.post("/internal/tasks/claim", { schema: internalTaskClaimSchema, config: { rateLimit: false } }, async (req, reply) => {
     const body = req.body as any;
     const result = await claimTask(body);
     return reply.send(result);
   });
 
-  app.post("/internal/tasks/:id/result", { schema: internalTaskResultSchema }, async (req, reply) => {
+  app.post("/internal/tasks/:id/result", { schema: internalTaskResultSchema, config: { rateLimit: false } }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const body = req.body as any;
     await submitTaskResult(id, body);
     return reply.send({ ok: true });
   });
 
-  app.post("/internal/tasks/:id/fail", { schema: internalTaskFailSchema }, async (req, reply) => {
+  app.post("/internal/tasks/:id/fail", { schema: internalTaskFailSchema, config: { rateLimit: false } }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const body = req.body as any;
     await failTask(id, body);
     return reply.send({ ok: true });
   });
 
-  app.post("/internal/tasks/recover-stale", async (_req, reply) => {
+  app.post("/internal/tasks/recover-stale", { config: { rateLimit: false } }, async (_req, reply) => {
     const result = await recoverStaleTasks();
     return reply.send(result);
   });
-
-  return app;
 }
