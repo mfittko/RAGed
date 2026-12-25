@@ -172,6 +172,18 @@ export async function submitTaskResult(taskId: string, result: TaskResultRequest
     // Remove summary fields from tier3
     const tier3WithoutSummaries = removeTier3SummaryFields(result.tier3);
 
+    // Lock the document before its chunk, in the same order as ingest, so the two cannot deadlock
+    const docResult = await client.query<{ id: string }>(
+      `SELECT id FROM documents WHERE base_id = $1 AND collection = $2 FOR NO KEY UPDATE`,
+      [baseId, result.collection]
+    );
+
+    if (docResult.rows.length === 0) {
+      throw new Error(`Document not found for baseId: ${baseId}`);
+    }
+
+    const documentId = docResult.rows[0].id;
+
     // Update chunk with enrichment results (without summaries)
     await client.query(
       `UPDATE chunks c
@@ -199,18 +211,6 @@ export async function submitTaskResult(taskId: string, result: TaskResultRequest
         chunkIndex,
       ]
     );
-
-    // Get document_id for entity mentions
-    const docResult = await client.query<{ id: string }>(
-      `SELECT id FROM documents WHERE base_id = $1 AND collection = $2`,
-      [baseId, result.collection]
-    );
-
-    if (docResult.rows.length === 0) {
-      throw new Error(`Document not found for baseId: ${baseId}`);
-    }
-
-    const documentId = docResult.rows[0].id;
 
     // Update document summaries if any are provided
     if (summaryShort || summaryMedium || summaryLong) {

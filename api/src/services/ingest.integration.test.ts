@@ -395,7 +395,7 @@ describe("ingest integration (Postgres)", () => {
 
     expect(result.ok).toBe(true);
     expect(result.upserted).toBe(0);
-    expect(result.skipped).toBe(1);
+    expect(result.unchanged).toBe(1);
 
     const docInsertCall = vi
       .mocked(mockClient.query)

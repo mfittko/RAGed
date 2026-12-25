@@ -78,7 +78,8 @@ Ingest items by text or URL fetch.
 - Each item must provide `text` or `url`
 - If `text` is used without `url`, `source` is required
 - URL fetch mode supports partial success and returns `errors[]` per failed URL
-- `id` is unique within a collection. The same `id` can be used in several collections
+- `overwrite` defaults to `false`. See [Update of a stored document](#update-of-a-stored-document)
+- `id` is unique within a collection. The same `id` can be used in several collections. If a new source sends an `id` that another document of the collection has, the request fails with status `500` and that document stays unchanged. The API keeps the items that it stored before the conflict and does not process the items after it
 
 **Document identity:**
 
@@ -90,14 +91,34 @@ The API stores one document per identity key and collection. It derives the key 
 
 Every query parameter is part of the identity, including tracking parameters. Two URLs that differ only in `utm_source` become two documents. To get one document, remove the parameter from the URL or send a fixed `source`.
 
+#### Update of a stored document
+
+The API compares the checksum of the sent content with the checksum of the stored document:
+
+- If the checksum differs, the API replaces the text, the metadata and all chunks. The document keeps its `id`.
+- If the checksum is the same, the API writes nothing. This also applies if only the metadata differs.
+- With `"overwrite": true`, the API also writes unchanged documents again.
+
+Each update removes the enrichment data of the document: the summaries, the tier 2 and tier 3 metadata and the entity mentions. This includes unchanged documents that `overwrite` writes again. The data returns only after enrichment runs again. If a request with enrichment fails after it updated some documents, use [`POST /enrichment/enqueue`](#post-enrichmentenqueue) to enqueue their chunks.
+
 **Response (example):**
 ```json
 {
   "ok": true,
   "upserted": 12,
+  "created": 1,
+  "updated": 2,
+  "unchanged": 3,
   "fetched": 1
 }
 ```
+
+| Field | Description |
+|-------|-------------|
+| `upserted` | Number of written chunks |
+| `created` | Number of new documents |
+| `updated` | Number of stored documents that the API wrote again |
+| `unchanged` | Number of documents that the API did not write, because their content is unchanged |
 
 ---
 

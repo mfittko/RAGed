@@ -134,7 +134,7 @@ export function registerIndexCommand(program: Command): void {
     .option("--maxBytes <n>", "Maximum file size in bytes", "500000")
     .option("--keep", "Keep the cloned temp directory", false)
     .option("--no-enrich", "Disable enrichment")
-    .option("--overwrite", "Overwrite existing documents for matching source/identity")
+    .option("--overwrite", "Also write unchanged documents again. Removes their enrichment data until enrichment runs again")
     .option("--doc-type <type>", "Override document type detection")
     .action(cmdIndex);
 }
