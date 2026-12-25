@@ -193,7 +193,8 @@ export function run(cmd: string, args: string[], cwd?: string): Promise<void> {
     p.on("error", (err) => reject(new Error(err.message)));
     // "exit" can fire before the last stderr line is read
     p.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`${cmd} exited ${code}`))));
-    createInterface({ input: p.stderr }).on("line", (line) => logger.error(removeUrlCredentials(line)));
+    // On EMFILE and ENFILE, spawn() returns without stderr and emits "error" later
+    if (p.stderr) createInterface({ input: p.stderr }).on("line", (line) => logger.error(removeUrlCredentials(line)));
   });
 }
 

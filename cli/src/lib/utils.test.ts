@@ -1,4 +1,6 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
+import { spawn, type ChildProcess } from "node:child_process";
+import { EventEmitter } from "node:events";
 import fs from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import {
@@ -14,6 +16,8 @@ import {
   LARGE_IMAGE_THRESHOLD_BYTES,
   DEFAULT_MAX_FILES,
 } from "./utils.js";
+
+vi.mock("node:child_process", { spy: true });
 
 describe("utils", () => {
   describe("removeUrlCredentials", () => {
@@ -54,6 +58,20 @@ describe("utils", () => {
         .then(() => expect.unreachable(), (e) => e);
 
       expect(error.message).toBe("spawn made-up-command ENOENT");
+      expect(error).not.toHaveProperty("spawnargs");
+    });
+
+    it("keeps the start error when the child process has no stderr", async () => {
+      vi.mocked(spawn).mockImplementationOnce(() => {
+        const child = new EventEmitter() as ChildProcess;
+        const startError = Object.assign(new Error("spawn git EMFILE"), { spawnargs: ["clone"] });
+        process.nextTick(() => child.emit("error", startError));
+        return child;
+      });
+
+      const error: Error = await run("git", ["clone"]).then(() => expect.unreachable(), (e) => e);
+
+      expect(error.message).toBe("spawn git EMFILE");
       expect(error).not.toHaveProperty("spawnargs");
     });
   });
