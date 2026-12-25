@@ -129,7 +129,7 @@ Each update removes the enrichment data of the document: the summaries, the tier
 | `unchanged` | Number of documents that the API did not write, because their content is unchanged |
 | `errors` | Failed documents, for text items and for URL items. The field is absent if no document failed |
 
-The counts do not include failed documents.
+The counts `upserted`, `created`, `updated`, `unchanged` and `enrichment` do not include failed documents.
 
 #### Failed documents
 
