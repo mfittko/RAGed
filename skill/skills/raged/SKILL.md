@@ -269,6 +269,8 @@ curl -s -X POST "$RAGED_URL/ingest" \
 
 Response: `{"ok": true, "upserted": <chunk_count>}`
 
+A response with status 200 and `"ok": true` can contain failed documents. Always check `errors`: each entry names the failed document in `url` (its URL or `source`) and the cause in `reason`. The field is absent if no document failed.
+
 You can ingest multiple items in a single request. Use any metadata keys that help with filtering later.
 
 ### Via the CLI (bulk Git repository indexing)

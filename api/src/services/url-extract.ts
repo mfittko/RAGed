@@ -150,7 +150,8 @@ export async function extractContentAsync(body: Buffer, contentType: string): Pr
   if (normalized === "application/pdf") {
     try {
       const parser = new PDFParse({ data: body });
-      const result = await parser.getText();
+      // The default joiner adds a marker such as "-- 1 of 1 --" to every page, also to a page without text
+      const result = await parser.getText({ pageJoiner: "" });
       return {
         text: result.text,
         title: undefined, // Title can be extracted from getInfo() if needed

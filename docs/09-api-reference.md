@@ -23,7 +23,7 @@ These routes are exempt:
 
 The API counts by the client address that it sees. Behind a proxy, this is the proxy address, so all clients share one limit. Set `TRUST_PROXY=true` to count by the address that the proxy forwards. Use this only if the proxy replaces the `X-Forwarded-For` header that the client sends and clients cannot reach the API directly. Otherwise a client can send a false address and avoid the limit.
 
-The CLI command `ingest` skips files that the API refuses with `429`. Before a bulk ingest that needs more requests per minute than the limit, set a higher `RATE_LIMIT_MAX` on the API.
+The CLI command `ingest` counts each file and URL that the API refuses with `429` as failed. Before a bulk ingest that needs more requests per minute than the limit, set a higher `RATE_LIMIT_MAX` on the API.
 
 ## Endpoints
 
@@ -77,9 +77,10 @@ Ingest items by text or URL fetch.
 - `items` is required (`1..1000`)
 - Each item must provide `text` or `url`
 - If `text` is used without `url`, `source` is required
-- URL fetch mode supports partial success and returns `errors[]` per failed URL
+- A request can contain at most 50 items with a `url`
+- The API stores each document separately. A document that fails does not stop the other documents. See [Failed documents](#failed-documents)
 - `overwrite` defaults to `false`. See [Update of a stored document](#update-of-a-stored-document)
-- `id` is unique within a collection. The same `id` can be used in several collections. If a new source sends an `id` that another document of the collection has, the request fails with status `500` and that document stays unchanged. The API keeps the items that it stored before the conflict and does not process the items after it
+- `id` is unique within a collection. The same `id` can be used in several collections. If a new source sends an `id` that another document of the collection has, the item fails with the reason `ingest_failed` and that document stays unchanged
 
 **Document identity:**
 
@@ -99,7 +100,7 @@ The API compares the checksum of the item with the checksum of the stored docume
 - If the checksum is the same, the API writes nothing. This also applies if only the metadata differs.
 - With `"overwrite": true`, the API also writes unchanged documents again.
 
-Each update removes the enrichment data of the document: the summaries, the tier 2 and tier 3 metadata and the entity mentions. This includes unchanged documents that `overwrite` writes again. The data returns only after enrichment runs again. If a request with enrichment fails after it stored some documents, use [`POST /enrichment/enqueue`](#post-enrichmentenqueue) to enqueue their chunks.
+Each update removes the enrichment data of the document: the summaries, the tier 2 and tier 3 metadata and the entity mentions. This includes unchanged documents that `overwrite` writes again. The data returns only after enrichment runs again. If enrichment is enabled for the request, the API stores a document and its enrichment tasks together.
 
 **Response (example):**
 ```json
@@ -109,7 +110,14 @@ Each update removes the enrichment data of the document: the summaries, the tier
   "created": 1,
   "updated": 2,
   "unchanged": 3,
-  "fetched": 1
+  "fetched": 1,
+  "errors": [
+    {
+      "url": "/docs/broken.md",
+      "status": null,
+      "reason": "ingest_failed"
+    }
+  ]
 }
 ```
 
@@ -119,6 +127,32 @@ Each update removes the enrichment data of the document: the summaries, the tier
 | `created` | Number of new documents |
 | `updated` | Number of stored documents that the API wrote again |
 | `unchanged` | Number of documents that the API did not write, because their content is unchanged |
+| `errors` | Failed documents, for text items and for URL items. The field is absent if no document failed |
+
+The counts `upserted`, `created`, `updated`, `unchanged` and `enrichment` do not include failed documents.
+
+#### Failed documents
+
+The status is `200` and `ok` is `true` also when some or all documents fail. Check `errors` after each request. Each entry has these fields:
+
+| Field | Description |
+|-------|-------------|
+| `url` | The `url` of the item, or its `source` if it has no `url` |
+| `status` | HTTP status of the fetched page, or `null` |
+| `reason` | Reason code. Some reasons have a detail after a colon |
+
+| Reason | Cause |
+|--------|-------|
+| `ingest_failed` | The API could not embed or store the document. A new document is not stored, and an existing document stays unchanged. The server log contains the original error |
+| `no_extractable_text: <type>` | The fetched content has no text, for example a scanned PDF |
+| `missing_text: <detail>` | The text contains only null bytes, or only null bytes and white space. Text of only white space fails the schema validation with status `400` |
+| `invalid_metadata: <detail>` | The API cannot process the `metadata` of the item, for example because it is nested deeper than 64 levels |
+
+For the reasons of a failed fetch, see [URL Ingestion Failures](06-troubleshooting.md#url-ingestion-failures).
+
+If a URL that several items of the request use cannot be fetched, `errors` has one entry for all of them.
+
+A request that fails the schema validation gets status `400`, and the API stores none of its documents. An error outside the processing of a single document, for example a lost database connection, fails the request with status `500`. Documents that the API stored before that error stay stored.
 
 ---
 

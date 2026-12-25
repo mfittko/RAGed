@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import fs from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import {
   detectDocType,
   extToLang,
@@ -197,8 +198,17 @@ describe("utils", () => {
       
       const result = await readFileContent(tmpFile, "code");
       expect(result.text).toBe("const x = 1;");
-      
+
       await fs.unlink(tmpFile);
+    });
+
+    it("should return the text of both PDF pages without page markers", async () => {
+      const file = fileURLToPath(new URL("./fixtures/two-pages.pdf", import.meta.url));
+
+      const result = await readFileContent(file, "pdf");
+
+      expect(result.text.trim()).toBe("First page\n\nSecond page");
+      expect(result.metadata?.pageCount).toBe(2);
     });
   });
 

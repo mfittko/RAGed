@@ -37,6 +37,8 @@ node dist/index.js index --repo <git-url> [options]
 | `--no-enrich` | - | Disable async enrichment |
 | `--doc-type` | _(auto-detect)_ | Override document type detection |
 
+The command ends with the counts and the exit code that [Result and exit code](#result-and-exit-code) describes. It leaves out empty and unreadable files without a message. If the API refuses a batch, the command stops with a non-zero exit code.
+
 ### query
 
 Search the RAG API for relevant chunks.
@@ -121,17 +123,26 @@ Handles authentication via JWT tokens...
 
 ### ingest
 
-Ingest arbitrary files (PDFs, images, text, Slack exports) into the RAG API.
+Ingest arbitrary files (PDFs, images, text, Slack exports) or URLs into the RAG API.
 
 ```bash
 node dist/index.js ingest --file <path> [options]
 node dist/index.js ingest --dir <path> [options]
+node dist/index.js ingest --url <url> [options]
+node dist/index.js ingest --urls-file <path> [options]
 ```
+
+Use exactly one of `--file`, `--dir`, `--url` and `--urls-file`.
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--file` | - | Single file to ingest (mutually exclusive with --dir) |
-| `--dir` | - | Directory to ingest (mutually exclusive with --file) |
+| `--file` | - | Single file to ingest |
+| `--dir` | - | Directory to ingest |
+| `--url` | - | URL that the API fetches and ingests |
+| `--urls-file` | - | File with one URL per line. Empty lines and lines that start with `#` are ignored |
+| `--url-check` | `false` | Check each URL for meaningful content before the ingest. Requires `OPENAI_API_KEY` |
+| `--url-check-model` | `gpt-4o-mini` | OpenAI model for `--url-check` |
+| `--batchSize` | `10` | Number of files or URLs in one request. A request never contains more than 50 URLs, also with a larger value |
 | `--api` | `http://localhost:8080` | RAG API URL |
 | `--collection` | `docs` | Collection name |
 | `--token` | _(env `RAGED_API_TOKEN`)_ | Bearer token for auth |
@@ -151,6 +162,24 @@ node dist/index.js ingest --dir <path> [options]
 - A moved folder or another checkout creates new documents. The old documents stay.
 - `query --pathPrefix` uses the path relative to the `--dir` folder. Files ingested with `--file` have no such path.
 - `enrich --filter` also searches `source`, so it matches the names of parent folders. With `--clear`, such a match removes queued tasks.
+
+#### Result and exit code
+
+`ingest` and `index` print each failed document with its reason and end with this line:
+
+```
+[rag-index] Done. created=<n> updated=<n> unchanged=<n> failed=<n>
+```
+
+The first three counts are the sums of the [response fields](09-api-reference.md#post-ingest) over all requests. If `failed` is above 0, the exit code is 1, also when other documents were stored. Otherwise the exit code is 0.
+
+For both commands, `failed` includes each entry of `errors` in a response. For `ingest`, it also includes:
+
+- Each file that the CLI cannot read
+- Each file without text, for example a scanned PDF. The CLI reports it as `no_extractable_text` and does not send it
+- Each file or URL that the API refuses when the CLI sends it alone. If the API refuses a batch, the CLI sends its items again in smaller requests
+
+URLs that `--url-check` filters out, including URLs that it cannot reach, do not count as failed. The CLI prints them as skipped.
 
 ### enrich
 

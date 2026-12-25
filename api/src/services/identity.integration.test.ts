@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { shouldStoreRawBlob, uploadRawBlob } from "../blob-store.js";
 import { closePool, getPool, query, runMigrations } from "../db.js";
@@ -12,8 +13,14 @@ import { fetchUrls } from "./url-fetch.js";
 // Must match the length of chunks.embedding.
 const VECTOR_LENGTH = 1536;
 
+const FAILING_TEXT = "text without an embedding";
+const EMBED_ERROR = "embedding service detail";
+
 vi.mock("../embeddings.js", () => ({
-  embed: vi.fn(async (texts: string[]) => texts.map(() => Array(VECTOR_LENGTH).fill(0.1))),
+  embed: vi.fn(async (texts: string[]) => {
+    if (texts.includes(FAILING_TEXT)) throw new Error(EMBED_ERROR);
+    return texts.map(() => Array(VECTOR_LENGTH).fill(0.1));
+  }),
 }));
 
 vi.mock("./url-fetch.js", () => ({ fetchUrls: vi.fn() }));
@@ -24,15 +31,17 @@ vi.mock("../blob-store.js", async (importOriginal) => ({
   uploadRawBlob: vi.fn(),
 }));
 
-function mockFetchedPages(pages: Array<{ url: string; resolvedUrl: string; text: string }>): void {
+function mockFetchedPages(
+  pages: Array<{ url: string; resolvedUrl: string; text: string; contentType?: string }>,
+): void {
   vi.mocked(fetchUrls).mockResolvedValueOnce({
     results: new Map(
-      pages.map(({ url, resolvedUrl, text }) => [
+      pages.map(({ url, resolvedUrl, text, contentType = "text/plain" }) => [
         url,
         {
           url,
           resolvedUrl,
-          contentType: "text/plain",
+          contentType,
           status: 200,
           body: Buffer.from(text),
           fetchedAt: "2026-01-01T00:00:00Z",
@@ -243,6 +252,106 @@ describe.skipIf(!process.env.DATABASE_URL)("document identity (requires DATABASE
     });
   });
 
+  describe("failed documents", () => {
+    async function postItems(items: Array<Record<string, unknown>>) {
+      const app = buildApp();
+      const res = await app.inject({ method: "POST", url: "/ingest", payload: { collection: first, items } });
+      await app.close();
+      return res;
+    }
+
+    async function storedSources(): Promise<string[]> {
+      const result = await query<{ source: string }>(
+        `SELECT source FROM documents WHERE collection = $1 ORDER BY source`,
+        [first],
+      );
+      return result.rows.map((row) => row.source);
+    }
+
+    it("stores the documents before and after a failed one, with a task for each pending chunk", async () => {
+      const consoleError = vi.spyOn(console, "error").mockImplementationOnce(() => {});
+      // More chunks than one batch of 100 tasks holds.
+      const manyChunks = Array(101).fill("a".repeat(1500)).join("\n");
+
+      const res = await postItems([
+        { source: "/docs/1.md", text: manyChunks },
+        { source: "/docs/2.md", text: FAILING_TEXT },
+        { source: "/docs/3.md", text: "third" },
+      ]);
+
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toEqual({
+        ok: true,
+        upserted: 102,
+        created: 2,
+        updated: 0,
+        unchanged: 0,
+        enrichment: { enqueued: 102, docTypes: { article: 102 } },
+        errors: [{ url: "/docs/2.md", status: null, reason: "ingest_failed" }],
+      });
+      expect(res.body).not.toContain(EMBED_ERROR);
+      expect(consoleError).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({ message: EMBED_ERROR }),
+      );
+      expect(await storedSources()).toEqual(["/docs/1.md", "/docs/3.md"]);
+      const chunks = await query<{ tasks: number }>(
+        `SELECT (SELECT count(*)::int FROM task_queue t
+                 WHERE t.payload->>'collection' = d.collection
+                   AND t.payload->>'chunkId' = d.base_id || ':' || c.chunk_index) AS tasks
+         FROM chunks c JOIN documents d ON d.id = c.document_id
+         WHERE d.collection = $1 AND c.enrichment_status = 'pending'`,
+        [first],
+      );
+      expect(chunks.rows).toEqual(Array(102).fill({ tasks: 1 }));
+    });
+
+    it("stores neither document, chunks nor raw original if the insert of its task fails", async () => {
+      vi.spyOn(console, "error").mockImplementationOnce(() => {});
+      vi.mocked(shouldStoreRawBlob).mockReturnValueOnce(true);
+      const url = "https://example.com/no-task";
+      const source = `${prefix}-no-task`;
+      await query(
+        `ALTER TABLE task_queue ADD CONSTRAINT identity_test_no_task
+         CHECK (payload->>'source' IS DISTINCT FROM '${source}') NOT VALID`,
+      );
+
+      try {
+        const res = await postItems([{ url, source, text: "no task" }, { source: "/docs/next.md", text: "next" }]);
+
+        expect(res.statusCode).toBe(200);
+        expect(res.json()).toEqual({
+          ok: true,
+          upserted: 1,
+          created: 1,
+          updated: 0,
+          unchanged: 0,
+          enrichment: { enqueued: 1, docTypes: { article: 1 } },
+          errors: [{ url, status: null, reason: "ingest_failed" }],
+        });
+      } finally {
+        await query(`ALTER TABLE task_queue DROP CONSTRAINT identity_test_no_task`);
+      }
+      expect(await storedSources()).toEqual(["/docs/next.md"]);
+      expect(await storedTexts(first)).toEqual(["next"]);
+      expect(uploadRawBlob).not.toHaveBeenCalled();
+    });
+
+    it("reports no_extractable_text for a fetched PDF without text and stores nothing", async () => {
+      const url = "https://example.com/scan.pdf";
+      const body = await readFile(new URL("./fixtures/no-text.pdf", import.meta.url));
+      mockFetchedPages([{ url, resolvedUrl: url, text: body.toString("latin1"), contentType: "application/pdf" }]);
+
+      const res = await postItems([{ url }]);
+
+      expect(res.json()).toMatchObject({
+        created: 0,
+        errors: [{ url, status: 200, reason: "no_extractable_text: application/pdf" }],
+      });
+      expect(await storedSources()).toEqual([]);
+    });
+  });
+
   describe("update of a stored document", () => {
     const source = "/docs/updated.md";
     const longText = ["a", "b", "c"].map((letter) => letter.repeat(1500)).join("\n");
@@ -341,8 +450,22 @@ describe.skipIf(!process.env.DATABASE_URL)("document identity (requires DATABASE
       vi.mocked(shouldStoreRawBlob).mockReturnValueOnce(true);
       vi.mocked(embed).mockResolvedValueOnce([Array(VECTOR_LENGTH - 1).fill(0.1)]);
 
-      await expect(ingestText("new")).rejects.toThrow(/dimensions/);
+      const consoleError = vi.spyOn(console, "error").mockImplementationOnce(() => {});
 
+      const result = await ingestText("new");
+
+      expect(result).toEqual({
+        ok: true,
+        upserted: 0,
+        created: 0,
+        updated: 0,
+        unchanged: 0,
+        errors: [{ url: source, status: null, reason: "ingest_failed" }],
+      });
+      expect(consoleError).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({ message: expect.stringContaining("dimensions") }),
+      );
       expect(await storedRows()).toEqual(before);
       expect(uploadRawBlob).not.toHaveBeenCalled();
     });
@@ -377,7 +500,8 @@ describe.skipIf(!process.env.DATABASE_URL)("document identity (requires DATABASE
       expect((await storedRows()).documents).toMatchObject([{ summary: "medium" }]);
     });
 
-    it("refuses a new source with the id of another document and keeps that document", async () => {
+    it("reports a new source with the id of another document as failed and keeps that document", async () => {
+      vi.spyOn(console, "error").mockImplementationOnce(() => {});
       await ingestText("first text");
       const before = await storedRows();
       const app = buildApp();
@@ -389,7 +513,13 @@ describe.skipIf(!process.env.DATABASE_URL)("document identity (requires DATABASE
       });
       await app.close();
 
-      expect(res.statusCode).toBe(500);
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({
+        ok: true,
+        created: 0,
+        updated: 0,
+        errors: [{ url: "/docs/other.md", status: null, reason: "ingest_failed" }],
+      });
       expect(await storedRows()).toEqual(before);
     });
 

@@ -207,6 +207,27 @@ docker stats enrichment-worker
 kubectl top pods -l app=worker -n rag
 ```
 
+## Documents Missing After an Ingest
+
+**Cause:** Some documents failed. The API returns status `200` and `ok: true` also when documents fail, and lists them in `errors`.
+
+**Fix:**
+
+Check `errors` in the response, or the last line of `raged ingest` and `raged index`. If `failed` is above 0, the CLI exits with code 1 and prints each failed document above this line:
+
+```
+[rag-index] Done. created=2 updated=0 unchanged=0 failed=1
+```
+
+| Reason | Cause | Fix |
+|--------|-------|-----|
+| `ingest_failed` | The API could not embed or store the document, for example because another document has the same `id` or the embedding service is down | Find the original error in the API log, for example with `docker compose logs api`. Correct the cause and ingest the document again |
+| `no_extractable_text` | The file or the fetched page has no text, for example a scanned PDF | Run OCR on the document and ingest the result |
+| `missing_text` | The sent text contains only null bytes, or only null bytes and white space | Send the text of the document |
+| `invalid_metadata` | The API cannot process the `metadata` of the item, for example because it is nested deeper than 64 levels | Reduce the nesting of `metadata` and ingest the document again |
+
+For the reasons of a failed fetch, see [URL Ingestion Failures](#url-ingestion-failures).
+
 ## URL Ingestion Failures
 
 **Cause:** Network issues, SSRF blocks, unsupported content type, or fetch timeout.

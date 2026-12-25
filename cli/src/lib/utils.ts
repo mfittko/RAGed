@@ -2,7 +2,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import sharp from "sharp";
-import type { IngestItem } from "./types.js";
+import { logger } from "./logger.js";
+import type { IngestResponse } from "./types.js";
 
 export const LARGE_IMAGE_THRESHOLD_BYTES = 1000000; // 1MB
 export const DEFAULT_MAX_FILES = 4000;
@@ -42,7 +43,7 @@ export async function readFileContent(
     try {
       const pdfModule = await import("pdf-parse") as unknown as {
         PDFParse?: new (opts: { data: Buffer }) => {
-          getText: () => Promise<{ text: string; total?: number }>;
+          getText: (params: { pageJoiner: string }) => Promise<{ text: string; total?: number }>;
           getInfo: () => Promise<{ total?: number; info?: { Title?: string; Author?: string } }>;
           destroy: () => Promise<void>;
         };
@@ -59,7 +60,8 @@ export async function readFileContent(
       if (typeof pdfModule.PDFParse === "function") {
         const parser = new pdfModule.PDFParse({ data: buffer });
         try {
-          const textResult = await parser.getText();
+          // The default joiner adds a marker such as "-- 1 of 1 --" to every page, also to a page without text
+          const textResult = await parser.getText({ pageJoiner: "" });
           const infoResult = await parser.getInfo();
           return {
             text: textResult.text,
@@ -150,6 +152,32 @@ export async function readFileContent(
   // For text and code files
   const text = await fs.readFile(filePath, "utf-8");
   return { text };
+}
+
+export interface IngestTotals {
+  created: number;
+  updated: number;
+  unchanged: number;
+  failed: number;
+}
+
+export function addIngestResult(totals: IngestTotals, result: IngestResponse): void {
+  const errors = result.errors ?? [];
+  for (const err of errors) {
+    logger.error(`✗ Failed to ingest ${err.url} — ${err.reason}`);
+  }
+  totals.created += result.created;
+  totals.updated += result.updated;
+  totals.unchanged += result.unchanged;
+  totals.failed += errors.length;
+}
+
+export function finishIngest({ created, updated, unchanged, failed }: IngestTotals): void {
+  logger.info(`[rag-index] Done. created=${created} updated=${updated} unchanged=${unchanged} failed=${failed}`);
+  if (failed > 0) {
+    // process.exit() can cut off output that is still pending on a pipe
+    process.exitCode = 1;
+  }
 }
 
 export function run(cmd: string, args: string[], cwd?: string): Promise<void> {

@@ -137,7 +137,7 @@ sequenceDiagram
 - `application/json` — pretty-printed JSON as text
 
 **Error Handling:**
-Partial success model — successfully fetched items are ingested, failures are returned in `errors` array with per-URL status and reason.
+The API stores each document in its own transaction. The `errors` array covers all documents, sent texts and fetched URLs, with a reason for each failure. The other documents of the request are stored. See [Failed documents](09-api-reference.md#failed-documents).
 
 ### CLI (raged)
 
@@ -174,7 +174,7 @@ sequenceDiagram
         A->>P: INSERT enrichment task
         A-->>C: { ok, upserted }
     end
-    C-->>U: Done. repoId=<id>
+    C-->>U: Done. created=<n> updated=<n> unchanged=<n> failed=<n>
     
     W->>P: SELECT FOR UPDATE SKIP LOCKED
     P-->>W: Task { baseId, collection, totalChunks }
@@ -212,7 +212,7 @@ sequenceDiagram
         P-->>A: OK
         A-->>C: { ok, upserted }
     end
-    C-->>U: Done. repoId=<id>
+    C-->>U: Done. created=<n> updated=<n> unchanged=<n> failed=<n>
 ```
 
 ## Query Data Flow
