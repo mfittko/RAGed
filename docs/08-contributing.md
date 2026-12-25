@@ -87,6 +87,9 @@ Use Actions → Run workflow to manually trigger `.github/workflows/pages.yml` w
 - Docker builds are split by concern:
     - `docker-build-node` builds API and indexer images via matrix
     - `docker-build-worker` builds the worker image separately
+- `secret-scan` runs gitleaks on every commit of a pull request. A later commit cannot clear a finding. Fix it in the commit that adds the line:
+    - Real credential: rotate it, remove it from the commit that adds it, and force-push the pull request branch.
+    - False positive: put a `gitleaks:allow` comment on the reported line, in the commit that adds the line. If that commit is already pushed, amend or squash it and force-push the pull request branch.
 
 This structure keeps jobs focused and reduces duplication.
 
